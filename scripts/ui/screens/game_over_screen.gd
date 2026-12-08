@@ -44,9 +44,9 @@ func refresh_localized_texts() -> void:
 		_menu_button.text = Localization.translate("main_menu", GameManager.language)
 
 
-func set_results(score: int, best: int, coins: int, wave: int) -> void:
+func set_results(score: int, best: int, coins: int, wave: int, kills: int = 0) -> void:
 	var is_new_best := score >= best and score > 0
 	_best_badge.visible = is_new_best
 	if is_new_best:
 		_best_badge.text = Localization.translate("new_best", GameManager.language)
-	_summary_label.text = "Score:  %d\nBest:  %d\nCoins earned:  %d\nWave reached:  %d" % [score, best, coins, wave]
+	_summary_label.text = "Score:  %d\nBest:  %d\nCoins earned:  %d\nWave reached:  %d\nEnemies destroyed:  %d" % [score, best, coins, wave, kills]

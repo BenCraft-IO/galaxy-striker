@@ -177,15 +177,15 @@ func get_theme_texture() -> Texture2D:
 
 
 func _spawn_decor() -> void:
-	# Distant planets / station / galaxy. Alpha is kept modest: the
-	# atlas sprites carry a faint dark veil around them (extraction
-	# report), and a lower alpha keeps the sprite's square edge from
-	# reading against a light nebula.
+	# Distant planets / station / galaxy. Alpha was kept modest while
+	# the atlas sprites carried a dark extraction veil (the dimming
+	# hid the square edges); the veil was removed 2026-12-08 (A2), so
+	# the decor reads at its proper brightness now.
 	for i in DISTANT_COUNT:
-		_add_decor(DISTANT_TEXTURES, randf_range(8.0, 14.0), randf_range(0.8, 1.4), randf_range(0.4, 0.55), true)
+		_add_decor(DISTANT_TEXTURES, randf_range(8.0, 14.0), randf_range(0.8, 1.4), randf_range(0.65, 0.85), true)
 	# Foreground asteroids.
 	for i in FOREGROUND_COUNT:
-		_add_decor(FOREGROUND_TEXTURES, randf_range(40.0, 70.0), randf_range(0.5, 0.9), randf_range(0.3, 0.45), false)
+		_add_decor(FOREGROUND_TEXTURES, randf_range(40.0, 70.0), randf_range(0.5, 0.9), randf_range(0.5, 0.65), false)
 
 
 func _add_decor(textures: Array[Texture2D], speed: float, scale_min_max: float, alpha: float, _distant: bool) -> void:

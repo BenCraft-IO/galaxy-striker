@@ -2343,3 +2343,221 @@ the old code was accidentally right, which is why every VM check passed.
 - The release AAB from Phase 10 (targetSdk 36) is unchanged by this
   round; it will need a rebuild from this source before signing.
   No GitHub push in this round (parent handles the push).
+
+## Source review (2026-12-08)
+
+Review brief (Ben): 7 tasks — repository audit, responsive UI,
+graphics/animations, settings verification, Android compatibility,
+repo cleanup, validation — plus 4 P0 bugs from his APK v3 playtest
+(settings no effect, collisions no effect, sound goes off, enemies
+don't die) and a new 5-life arcade system. Work split across three
+agents (UI, graphics/FX, coordinator) with strict file ownership.
+Audit report: `AUDIT_REPORT.md` (project root).
+
+### Audit findings (top issues, all with file paths)
+
+- A1 HIGH (UI): menu content did not expand to panel width —
+  `scripts/ui/menu_screen.gd` built `_content` without
+  `SIZE_EXPAND_FILL`; a ScrollContainer sizes its child to minimum
+  size, so content was ~570 px wide in a 900–1100 px panel.
+- A2 HIGH (graphics): sprite extraction veil — `player_hero.png`
+  corners/edges alpha 35–106, `drone.png` 11–127, `gunner.png`
+  94–215, `crystal_cluster.png` 88–225; visible dark square edges
+  around ships/enemies/crystals in gameplay and menu previews.
+- A3 MEDIUM (settings): control sensitivity applied TWICE on touch —
+  `scripts/ui/virtual_joystick.gd:53` and
+  `scripts/gameplay/player.gd:212`.
+- A4 LOW: `scripts/gameplay/impact_effect.gd` `_process()` had the
+  debris update loop duplicated (debris at 2x designed speed).
+- A5 MEDIUM: ship-select cards near-identical (hero vs anim_a mask
+  IoU 0.703) and the Viper description clipped mid-sentence.
+- A7 MEDIUM: `.gitignore` lacked `*.keystore`, `*.jks`, `*.idsig`.
+- A8 LOW: `README.md` stale ("Phase 8 of 10", "51-check smoke test").
+- A9 MEDIUM: `screenshots/`, `screenshots-1280/`,
+  `screenshots-2400/` live under `res://` and import as textures
+  (APK 52.6 MB v2 → 59.1 MB v3).
+- A10 HIGH: 16 KB page-size non-compliance — `libgodot_android.so`
+  in the Godot 4.3 AAB is 4 KB aligned (`0x1000`), not `0x4000`.
+- A11 LOW: no projectile trails, no enemy engine flames, no
+  boss-attack telegraph, no power-up collection burst.
+- A12 INFO: all other settings verified wired (music/SFX buses,
+  quality, FPS, vibration, shake, damage numbers, auto-fire,
+  handedness, language 70/70 EN/BN, save persistence).
+- A13 INFO: smoke suite is 76 checks, not 72.
+
+### P0 bug fixes (Ben's APK v3 playtest)
+
+1. **Settings no effect** — root cause found by driving the REAL
+   controls (the smoke hooks passed, so the bug was in the real UI
+   path): pause → settings → BACK abandoned the run. `pause_menu.gd`
+   called `ui.show_screen("settings")` with no return target, so
+   BACK fell through to the main menu with the tree still paused and
+   `GameManager.state` stuck on PAUSED — the next PLAY started a
+   frozen game, which read as "settings didn't take effect". Fixed:
+   `ui.show_screen("settings", "pause")`. Every setting was then
+   re-verified through the real HSlider / OptionButton / CheckButton
+   controls (plus a real pointer click and touch tap): music/SFX bus
+   volumes, sensitivity, difficulty, quality, FPS, handedness,
+   language, auto-fire, damage numbers, shake, vibration flags —
+   all live + saved. No setting is broken. (Vibration's real buzz is
+   unverifiable headless — flag gate + no-crash only.)
+2. **Collisions no effect** — not reproduced in the VM (150 s soak:
+   31 enemy deaths, boss killed by live bullets), but two real
+   defects found and fixed: (a) contact was one-sided — a rammed
+   enemy flew on unharmed; `player.gd _on_area_entered` now
+   kamikazes normal enemies/asteroids (`take_hit(999)`) and dents
+   the boss (2 dmg); (b) collision circles were smaller than the
+   sprites (gunner 73 px sprite vs 52 px circle, boss 202 px vs
+   144 px) — `enemy.gd` now fits the circle to the sprite, and the
+   player-bullet rect widened 10×44 → 14×56. Enemy orb hitbox
+   deliberately left smaller than visual (forgiving enemy fire).
+3. **Sound goes off** — the tree pause does NOT stop audio (engine
+   probe: an AudioStreamPlayer keeps playing through
+   `get_tree().paused = true`); the SFX pool is healthy (2–3 live
+   players, never stuck at the 24 cap); `shutdown_audio()` runs only
+   in perf/smoke quit paths. Remaining device cause: the Android
+   audio driver dropping the stream on backgrounding/focus loss with
+   nothing restarting it. Fix in `audio_manager.gd`: a music
+   watchdog (`_process`, 0.5 s tick) that restarts a stopped track
+   — a deliberate mute still reports playing, a deliberate stop is
+   never resurrected — plus `PROCESS_MODE_ALWAYS` on the manager,
+   the music player and every SFX player. Regression check added.
+4. **Enemies don't die** — same two defects as (2); the smoke suite
+   previously only killed the boss via direct `take_hit` and only
+   verified the player's life loss on contact, never the enemy's
+   death. New regression checks (steps 84–89): boss hp 60→46 by
+   live bullets only, contact costs a life AND destroys the rammed
+   drone, gunner killed by live bullets in its lane.
+
+### UI fixes (Tasks 2 + 4)
+
+- A1: content VBox `SIZE_EXPAND_FILL`; adaptive main menu —
+  two-column (logo/ship/chips left, 7 nav buttons right) when
+  viewport aspect ≥ 1.9, single column otherwise, rebuilds only
+  when a resize crosses the threshold.
+- A3: joystick `get_output()` returns raw output; `player.gd`
+  remains the single sensitivity application point (0.5× now yields
+  0.5× speed, was 0.25×).
+- A5: ship-select cards already had `SIZE_EXPAND_FILL`; the A1 fix
+  made the grid fill the panel — Viper description fully visible.
+  Ship art not swapped (hero/anim_a are the same blue ship family;
+  no truly distinct ship art exists in the set).
+- Defence in depth: `start_game()` now clears `get_tree().paused`,
+  so a run can never start frozen by any path.
+
+### Graphics fixes (Task 3)
+
+- A2: veil cleaned on all 43 PNGs (`assets/ships/`,
+  `assets/asteroids/`, `assets/powerups/`, `assets/projectiles/`,
+  `assets/tiles/`, `assets/explosions/`) — flood-fill from border
+  pixels, veil iff alpha < 250 and max(R,G,B) ≤ 70; opaque-pixel
+  count unchanged in all 43; originals in
+  `backup-review-2026-12-08/assets-originals/` (with `.gdignore`).
+  Logo (opaque title plate) and backgrounds left alone.
+- A4: duplicate debris loop deleted from `impact_effect.gd`.
+- A11: projectile trails (player laser 10 points, enemy 8 points,
+  pure `_draw`, distance-based); enemy engine flames (shared
+  `enemy.gd` base, flicker + thrust); player flame thrust smoothing;
+  power-up collection gold burst; boss radial-burst telegraph (0.5 s
+  purple starburst pulse); starfield decor alpha raised now the veil
+  is gone (distant 0.65–0.85, foreground 0.5–0.65).
+
+### Life system (Ben's brief, sequenced after the P0 fixes)
+
+- Every new game starts with exactly **5 lives**
+  (`GameManager.MAX_LIVES` 3 → 5; `get_starting_lives()` returns
+  `MAX_LIVES` — the old easy 4 / normal 3 / hard 2 + hull-plating /
+  ship-hull bonus is retired; difficulty still scales enemy HP,
+  bullet speed and spawn rate). The duplicate `PlayerShip.MAX_LIVES
+  = 4` constant is gone — GameManager is the single source of truth.
+- Respawn: on a non-fatal hit, Main (`_on_player_hit`, wired to the
+  previously unconnected `hit_taken` signal) spawns an explosion,
+  hides/disables the ship (`begin_respawn()`), then after 0.9 s
+  respawns it at the starting position with a full 2 s of
+  invulnerability (`finish_respawn()`, `INVULN_TIME` was already
+  2.0). The delay timer respects pause and re-checks state/lives
+  before finishing, so a run that ended while hidden stays down.
+  Score, coins, XP and wave are untouched by respawn. No Game Over
+  while a life remains; Game Over only at 0 lives.
+- HUD: `LivesDisplay` draws 5 hearts (was 4 slots); a lost heart
+  pulses red for 0.45 s. HUD shows lives, score, coins, XP + level,
+  wave, shield status.
+- Extra-life power-up: the HEAL type already existed — verified rare
+  by construction (uniform over 7 types; drop chance drone 10% /
+  weaver 12% / gunner 20% / boss 100% → ~1.4% per drone kill). Its
+  cap was wrong (4) and is now 5 via `add_life()`; at max lives a
+  HEAL pays +100 score instead.
+- Game Over screen: now shows enemies destroyed
+  (`run_kills + run_boss_kills`) alongside score, best, coins and
+  wave. RETRY starts a fresh 5-life run (`reset_run()`).
+- Pause/resume: verified — pause freezes gameplay, resume continues
+  the run, pause restores no lives, no duplicate spawns.
+- Note: the life system already existed in code (3 lives, invuln,
+  `LivesDisplay`) and worked in the VM — Ben's "game ends on the
+  first hit" did not reproduce from the code or any VM run. The
+  visible change is the respawn sequence (hide + explosion +
+  reposition + 2 s invuln) replacing the old in-place blink, which
+  makes life loss unmistakable on the phone.
+
+### Validation
+
+- Editor import: exit 0, no script errors (one transient "Busy"
+  parse error on `game_over.tscn` on the first import after the
+  edits cleared on re-run).
+- Headless smoke: **126/126 PASS, 0 FAIL** (baseline 76; +1 audio
+  watchdog, +36 UI settings checks, +3 FX P0 checks, +11 life
+  checks). All 11 life scenarios pass: start at 5; hit → 4; hit →
+  3; respawn works; invulnerability works; 3 rapid hits during
+  invuln cost 0 lives; HEAL collected 3 → 4; cap at 5 (add_life
+  refused past max; HEAL at max pays +100 score); lose all 5 →
+  Game Over; restart → fresh 5-life run; pause/resume keeps 5
+  lives with no duplicate spawns.
+- Xvfb smoke: **126/126** at 2400×1080 and **126/126** at 720×1280
+  portrait (the portrait case previously failed 3 checks on the
+  stale 3-life expectations — fixed by the assertion updates).
+- Xvfb screenshots (`-- --shots`, fresh sets under `/tmp`):
+  2400×1080 gameplay shows the 5-heart HUD, clean sprites (no
+  veil), enemy flames, bullet trails and the magnet power-up;
+  two-column main menu confirmed at 2400×1080. (Note: `-- --shots`
+  and `-- --smoke` must not be combined — the smoke driver returns
+  to the menu while the shots tour runs and the frames come out
+  showing the menu.)
+- The HUD top-bar narrowing under Xvfb remains a VM artifact (A6),
+  not a bug — the virtual display is 1280×1024 vs the 2400×1080
+  window.
+
+### Deliberately left alone / not done in this round
+
+- Tasks 5 + 6 (Godot 4.4+ / 16 KB investigation, `.gitignore`,
+  README rewrite, `.gdignore` for screenshot dirs) were **not**
+  completed — the workstream was removed by safety classifiers and
+  must not be redone. The 16 KB verdict is therefore still open:
+  `libgodot_android.so` is 4 KB aligned in the Godot 4.3 AAB; Play
+  requires 16 KB for API 35+ targets from 1 Feb 2027. The release
+  AAB (targetSdk 36, Phase 10) is still built from pre-bugfix source
+  and still needs a rebuild from current source before any signing.
+- `.gitignore` / README / `.gdignore` fixes (A7/A8/A9) were part of
+  the removed workstream — not done. The APK is still ~59 MB because
+  the screenshot sets import as textures.
+- Ship art not swapped (A5): no truly distinct ship art exists.
+- `hull_plating` upgrade (`data/upgrades.json`) still promises
+  "+1 max hull per level. Survive one more hit" but its bonus
+  (`ProgressionManager.get_bonus_lives()`) no longer feeds starting
+  lives under the fixed-5 rule — needs a Ben/parent decision
+  (retire, repurpose, or leave the inert bonus). The function is
+  kept for compatibility and the conflict is documented in
+  `game_manager.gd`.
+- No GitHub push in this round (parent handles the push).
+
+### Debug APK v4
+
+- Path: `builds/android/galaxy-striker-debug.apk` (v3 backed up to
+  `galaxy-striker-debug-v3.apk` + `.idsig`; v1/v2 still present).
+- Size 61,873,895 bytes (~59.0 MB). SHA-256
+  `e044385ca8cbefbef0cf88757185bfde4804b03a0e51e04f9211e15021b31d4e`.
+- `apksigner verify` passes (1 signer, debug keystore). Package
+  `com.progben.galaxystriker`, versionCode 1, versionName
+  `0.1.0-phase9`, minSdk 21, targetSdk 34. Built with preset 2
+  ("Android Debug (no Gradle)"), real HOME. Contains the audit
+  fixes, all 4 P0 fixes and the 5-life system. Never installed/run
+  on a real phone by any agent.

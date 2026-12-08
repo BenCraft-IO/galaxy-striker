@@ -48,9 +48,12 @@ func is_active() -> bool:
 
 
 func get_output() -> Vector2:
-	# Control sensitivity (settings) scales the joystick output, so
-	# the setting affects touch and mouse-drag steering alike.
-	return output * GameManager.control_sensitivity
+	# A3 fix (2026-12-08): return the RAW joystick output — do NOT
+	# scale by control_sensitivity here. PlayerShip applies the
+	# sensitivity once, uniformly, for keyboard AND joystick input
+	# (player.gd:212); scaling here too squared it on touch
+	# (0.5x setting -> 0.25x touch speed, 1.5x -> 2.25x).
+	return output
 
 
 func _gui_input(event: InputEvent) -> void:

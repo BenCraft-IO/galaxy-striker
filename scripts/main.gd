@@ -136,6 +136,18 @@ var _smoke_soak_resid_mid: int = 0
 var _smoke_bomb_score0: int = 0
 var _smoke_bomb_in: EnemyBase = null
 var _smoke_bomb_out: EnemyBase = null
+# P0 (2026-12-08, Ben's v3 playtest): live-bullet / live-contact
+# regression state — boss live-bullet damage (84 -> 85), contact
+# kamikaze (86 -> 87), gunner lane kill (88 -> 89).
+var _smoke_boss_hp0: int = -1
+var _smoke_contact_lives0: int = -1
+var _smoke_contact_drone: EnemyBase = null
+var _smoke_gunner2: EnemyBase = null
+
+# Life-system regression state (steps 91 -> 100): one var per scenario
+# that needs a before-value across steps.
+var _smoke_life_score0: int = 0
+var _smoke_life_enemies0: int = 0
 
 # Phase 8 performance probe (run with `-- --perf`): heavy wave + boss
 # with the real spawner, sampling fps / node counts / rendering info.
@@ -214,6 +226,13 @@ func _ready() -> void:
 		print("[Perf] Performance probe mode enabled (heavy wave + boss, 20 s).")
 	_shots_active = SHOTS_ARG in OS.get_cmdline_user_args()
 	if _shots_active:
+		# UI review: allow a fresh shots dir, e.g.
+		# `-- --shots --shots-dir=/tmp/screenshots-review-ui`,
+		# so review shots never overwrite screenshots/ (or the
+		# screenshots-1280/ / screenshots-2400/ sets).
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("--shots-dir="):
+				_shots_dir = arg.trim_prefix("--shots-dir=")
 		print("[Shots] Screenshot mode enabled (saving to %s)." % _shots_dir)
 		DirAccess.make_dir_recursive_absolute(_shots_dir)
 
@@ -367,6 +386,10 @@ func _unhandled_input(event: InputEvent) -> void:
 func start_game(start_wave: int = 1) -> void:
 	if GameManager.state == GameManager.State.PLAYING:
 		return
+	# Defence in depth (2026-12-08, UI workstream): a run must never
+	# start frozen — if any path left the tree paused, starting a
+	# fresh run clears it here.
+	get_tree().paused = false
 	GameManager.reset_run()
 	GameManager.set_state(GameManager.State.PLAYING)
 	_player_bullet_pool.release_all()
@@ -391,6 +414,7 @@ func start_game(start_wave: int = 1) -> void:
 		# buttons are above it and consume their touches first).
 		joystick.hud = ui_manager.hud
 		player.player_died.connect(_on_player_died)
+		player.hit_taken.connect(_on_player_hit)
 		player.shoot_requested.connect(_on_shoot_requested)
 		player.special_requested.connect(_on_special_requested)
 	player.reset_player(_player_spawn_position())
@@ -501,8 +525,27 @@ func _on_player_died() -> void:
 	AudioManager.play_game_over()
 	AudioManager.start_menu_music()
 	_set_touch_controls_visible(false)
-	ui_manager.show_game_over(GameManager.score, best, GameManager.coins, GameManager.wave)
-	print("[Main] Game over. Score: %d (best %d), coins %d, wave %d." % [GameManager.score, best, GameManager.coins, GameManager.wave])
+	ui_manager.show_game_over(GameManager.score, best, GameManager.coins, GameManager.wave, GameManager.run_kills + GameManager.run_boss_kills)
+	print("[Main] Game over. Score: %d (best %d), coins %d, wave %d, kills %d." % [GameManager.score, best, GameManager.coins, GameManager.wave, GameManager.run_kills + GameManager.run_boss_kills])
+
+
+## Life system (2026-12-08): a non-fatal hit costs one life and the
+## ship respawns. Explosion + hide immediately, then back at the
+## starting position after a short delay with ~2 s of invulnerability
+## (PlayerShip.finish_respawn). Score, coins, XP and wave are untouched.
+## The delay timer respects pause (process_always=false), and the
+## finish is re-checked: if the run ended while hidden (fatal hit,
+## quit to menu), the ship stays down.
+func _on_player_hit(lives_left: int) -> void:
+	if GameManager.state != GameManager.State.PLAYING or lives_left <= 0:
+		return
+	if player == null or not is_instance_valid(player):
+		return
+	_spawn_impact(player.global_position, Color(1.0, 0.5, 0.2), 60.0, 0.4)
+	player.begin_respawn()
+	await get_tree().create_timer(0.9, false).timeout
+	if GameManager.state == GameManager.State.PLAYING and GameManager.lives > 0 and player != null and is_instance_valid(player):
+		player.finish_respawn()
 
 
 ## Persist the run into the save file (game over and mid-run quit).
@@ -1234,6 +1277,45 @@ func _shots_save(file_name: String) -> void:
 		print("[Shots] FAIL save %s (err %d)" % [path, err])
 
 
+## UI-review layout check (2026-12-08): walk a menu screen's tree
+## and report clipped buttons / vertically-wrapped labels. Returns ""
+## when clean, else a human-readable failure string.
+func _smoke_check_screen_layout(screen: MenuScreen, label: String) -> String:
+	var vp := get_viewport().get_visible_rect()
+	var panel := screen.get_panel_rect()
+	if panel.size.x < 200.0 or panel.size.y < 40.0:
+		return "%s: panel rect degenerate %s" % [label, panel]
+	if panel.position.x < -1.0 or panel.position.y < -1.0 or panel.end.x > vp.size.x + 1.0 or panel.end.y > vp.size.y + 1.0:
+		return "%s: panel outside viewport %s vs %s" % [label, panel, vp]
+	var problems: Array[String] = []
+	_walk_layout_controls(screen, panel, problems)
+	if not problems.is_empty():
+		return "%s: %s" % [label, " ; ".join(problems)]
+	return ""
+
+
+func _walk_layout_controls(node: Node, panel: Rect2, problems: Array[String]) -> void:
+	# Buttons: check HORIZONTAL enclosure only. Menu content lives
+	# in a ScrollContainer, so a button below the panel's bottom
+	# edge is below the scroll fold — reachable by scrolling, not
+	# clipped. (Checking vertical enclosure flagged every tall
+	# screen: ship-select BUY buttons, hangar UPGRADE buttons,
+	# settings OptionButtons and BACK all sit below the fold.)
+	# A button sticking out sideways past the panel IS a real clip.
+	for child in node.get_children():
+		if child is Button:
+			var b := child as Button
+			if b.visible:
+				var r := b.get_global_rect()
+				if r.position.x < panel.position.x - 1.0 or r.end.x > panel.end.x + 1.0:
+					problems.append("button '%s' clipped sideways %s vs panel %s" % [b.text, r, panel])
+		elif child is Label:
+			var l := child as Label
+			if l.visible and l.autowrap_mode == TextServer.AUTOWRAP_OFF and l.get_line_count() > 1:
+				problems.append("label '%s' wrapped to %d lines" % [l.text, l.get_line_count()])
+		_walk_layout_controls(child, panel, problems)
+
+
 func _run_smoke_test(delta: float) -> void:
 	# Headless gameplay smoke test: spawn, move, shoot, bullet travel,
 	# enemy-bullet hit, asteroid kill, drone kill, gunner fire, enemy
@@ -1278,6 +1360,11 @@ func _run_smoke_test(delta: float) -> void:
 				# previous run's low-quality setting would hide them).
 				var st: Dictionary = clean.get("settings", {})
 				st["quality"] = "high"
+				# P0 (2026-12-08): pin the difficulty too — the lives
+				# and HP checks below assume NORMAL (5 lives, HP x1.0),
+				# and a previous run's HARD save left in user:// made
+				# them fail on a stale profile instead of real code.
+				st["difficulty"] = "normal"
 				clean["settings"] = st
 				SaveManager.save_data(clean)
 				# Phase 8 hardening: reset the in-memory tracker
@@ -1448,7 +1535,7 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 6
 		6:
 			if _smoke_timer >= 3.2:
-				if GameManager.lives == 2:
+				if GameManager.lives == 4:
 					print("[SmokeTest] PASS enemy bullet hit player (lives %d)" % GameManager.lives)
 				else:
 					print("[SmokeTest] FAIL enemy bullet did not hit player (lives %d)" % GameManager.lives)
@@ -1537,7 +1624,7 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 11
 		11:
 			if _smoke_timer >= 6.1:
-				if GameManager.lives == 1:
+				if GameManager.lives == 3:
 					print("[SmokeTest] PASS enemy contact cost a life (lives %d)" % GameManager.lives)
 				else:
 					print("[SmokeTest] FAIL enemy contact did not cost a life (lives %d)" % GameManager.lives)
@@ -1641,8 +1728,8 @@ func _run_smoke_test(delta: float) -> void:
 				var hard_interval := GameManager.get_spawn_interval_multiplier()
 				var hard_lives := GameManager.get_starting_lives()
 				GameManager.set_difficulty(GameManager.Difficulty.NORMAL)
-				if is_equal_approx(easy_hp, 0.75) and is_equal_approx(hard_hp, 1.25) and is_equal_approx(hard_bullet, 1.25) and is_equal_approx(hard_interval, 0.8) and easy_lives == 4 and hard_lives == 2:
-					print("[SmokeTest] PASS difficulty multipliers (Easy HP x0.75/lives 4, Hard HP x1.25/bullet x1.25/interval x0.8/lives 2)")
+				if is_equal_approx(easy_hp, 0.75) and is_equal_approx(hard_hp, 1.25) and is_equal_approx(hard_bullet, 1.25) and is_equal_approx(hard_interval, 0.8) and easy_lives == 5 and hard_lives == 5:
+					print("[SmokeTest] PASS difficulty multipliers (Easy HP x0.75/lives 5 fixed, Hard HP x1.25/bullet x1.25/interval x0.8/lives 5 fixed)")
 				else:
 					print("[SmokeTest] FAIL difficulty multipliers (easy_hp %.2f, hard_hp %.2f, hard_bullet %.2f, hard_interval %.2f, easy_lives %d, hard_lives %d)" % [easy_hp, hard_hp, hard_bullet, hard_interval, easy_lives, hard_lives])
 				# Prove the spawn path actually applies the multiplier:
@@ -2122,6 +2209,17 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS quality/volumes restored to high / 0.8")
 				else:
 					print("[SmokeTest] FAIL restore after low-quality check (low %s, music %.2f, sfx %.2f)" % [GameManager.low_quality, AudioManager.music_volume, AudioManager.sfx_volume])
+				# P0 (2026-12-08): audio watchdog — a dropped music stream
+				# must restart on its own (Ben: "sound goes off").
+				var music_before := AudioManager.is_music_playing()
+				AudioManager.simulate_audio_dropout_for_test()
+				var dropped := not AudioManager.is_music_playing()
+				AudioManager.ensure_music_playing()
+				var healed := AudioManager.is_music_playing()
+				if music_before and dropped and healed:
+					print("[SmokeTest] PASS audio watchdog restarts music after a dropout")
+				else:
+					print("[SmokeTest] FAIL audio watchdog (playing before %s, dropped %s, healed %s)" % [music_before, dropped, healed])
 				_smoke_step = 47
 		47:
 			if _smoke_timer >= 34.0:
@@ -2372,5 +2470,781 @@ func _run_smoke_test(delta: float) -> void:
 			if _smoke_timer >= 60.0:
 				# One extra beat after shutdown_audio() so the audio
 				# server drains before the engine sweeps resources.
+				# P0/UI review 2026-12-08: the suite continues into
+				# the appended real-control settings + sensitivity
+				# checks (steps 62+) instead of quitting here; the
+				# final appended step shuts audio down again and
+				# quits.
+				_smoke_step = 62
+		62:
+			if _smoke_timer >= 60.3:
+				# P0 (2026-12-08): Ben's v3 playtest — "settings
+				# changes have no effect". The old suite drove the
+				# Settings screen only through its test hooks
+				# (set_music_volume_percent etc.), which call the
+				# handlers directly. These appended checks drive the
+				# REAL controls — the actual HSlider / OptionButton /
+				# CheckButton nodes — and verify the LIVE system
+				# (bus volume, Engine.max_fps, GameManager, HUD)
+				# AND the save file on disk.
+				ui_manager.show_screen("settings")
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				# HSlider, real path: assigning value emits
+				# value_changed, exactly as a drag does.
+				settings_screen._music_slider.value = 20.0
+				var music_db := AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Music"))
+				var disk62 := SaveManager.load_data()
+				var ds62: Dictionary = disk62.get("settings", {})
+				if is_equal_approx(AudioManager.music_volume, 0.2) and absf(music_db - linear_to_db(0.2)) < 0.5 and is_equal_approx(float(ds62.get("music_volume", -1.0)), 0.2):
+					print("[SmokeTest] PASS real music slider -> live 0.2 (bus %.1f dB) + saved 0.2" % music_db)
+				else:
+					print("[SmokeTest] FAIL real music slider (live %.2f, bus %.1f dB, disk %s)" % [AudioManager.music_volume, music_db, str(ds62.get("music_volume", "?"))])
+				settings_screen._sfx_slider.value = 30.0
+				var sfx_db := AudioServer.get_bus_volume_db(AudioServer.get_bus_index("SFX"))
+				var disk62b := SaveManager.load_data()
+				var ds62b: Dictionary = disk62b.get("settings", {})
+				if is_equal_approx(AudioManager.sfx_volume, 0.3) and absf(sfx_db - linear_to_db(0.3)) < 0.5 and is_equal_approx(float(ds62b.get("sfx_volume", -1.0)), 0.3):
+					print("[SmokeTest] PASS real SFX slider -> live 0.3 (bus %.1f dB) + saved 0.3" % sfx_db)
+				else:
+					print("[SmokeTest] FAIL real SFX slider (live %.2f, bus %.1f dB, disk %s)" % [AudioManager.sfx_volume, sfx_db, str(ds62b.get("sfx_volume", "?"))])
+				settings_screen._sensitivity_slider.value = 0.5
+				var disk62c := SaveManager.load_data()
+				if is_equal_approx(GameManager.control_sensitivity, 0.5) and is_equal_approx(float((disk62c.get("settings", {}) as Dictionary).get("sensitivity", -1.0)), 0.5):
+					print("[SmokeTest] PASS real sensitivity slider -> live 0.5x + saved 0.5")
+				else:
+					print("[SmokeTest] FAIL real sensitivity slider (live %.2f, disk %s)" % [GameManager.control_sensitivity, str((disk62c.get("settings", {}) as Dictionary).get("sensitivity", "?"))])
+				_smoke_step = 63
+		63:
+			if _smoke_timer >= 60.6:
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				# OptionButton, real path: the popup sets `selected`
+				# then emits item_selected — reproduce exactly that.
+				settings_screen._difficulty_button.selected = 2
+				settings_screen._difficulty_button.item_selected.emit(2)
+				var disk63 := SaveManager.load_data()
+				if GameManager.difficulty == GameManager.Difficulty.HARD and is_equal_approx(GameManager.get_enemy_hp_multiplier(), 1.25) and str((disk63.get("settings", {}) as Dictionary).get("difficulty", "")) == "hard":
+					print("[SmokeTest] PASS real difficulty OptionButton -> HARD live + saved")
+				else:
+					print("[SmokeTest] FAIL real difficulty OptionButton (difficulty %s, HP x%.2f, disk %s)" % [GameManager.difficulty, GameManager.get_enemy_hp_multiplier(), str((disk63.get("settings", {}) as Dictionary).get("difficulty", "?"))])
+				settings_screen._quality_button.selected = 2
+				settings_screen._quality_button.item_selected.emit(2)
+				var disk63b := SaveManager.load_data()
+				if GameManager.graphics_quality == GameManager.GraphicsQuality.LOW and GameManager.low_quality and GameManager.get_effect_level() == 0 and str((disk63b.get("settings", {}) as Dictionary).get("quality", "")) == "low":
+					print("[SmokeTest] PASS real quality OptionButton -> LOW live (effect 0) + saved")
+				else:
+					print("[SmokeTest] FAIL real quality OptionButton (quality %s, low %s, effect %d, disk %s)" % [GameManager.graphics_quality, GameManager.low_quality, GameManager.get_effect_level(), str((disk63b.get("settings", {}) as Dictionary).get("quality", "?"))])
+				settings_screen._fps_button.selected = 0
+				settings_screen._fps_button.item_selected.emit(0)
+				var disk63c := SaveManager.load_data()
+				if Engine.max_fps == 30 and str((disk63c.get("settings", {}) as Dictionary).get("fps", "")) == "30":
+					print("[SmokeTest] PASS real FPS OptionButton -> 30 live (Engine.max_fps 30) + saved")
+				else:
+					print("[SmokeTest] FAIL real FPS OptionButton (max_fps %d, disk %s)" % [Engine.max_fps, str((disk63c.get("settings", {}) as Dictionary).get("fps", "?"))])
+				ui_manager.hud.set_touch_buttons_visible(true)
+				settings_screen._handedness_button.selected = 1
+				settings_screen._handedness_button.item_selected.emit(1)
+				var rects63 := ui_manager.hud.get_touch_button_rects()
+				var disk63d := SaveManager.load_data()
+				if GameManager.left_handed and (rects63["fire"] as Rect2).get_center().x < (rects63["bomb"] as Rect2).get_center().x and str((disk63d.get("settings", {}) as Dictionary).get("handedness", "")) == "left":
+					print("[SmokeTest] PASS real handedness OptionButton -> LEFT live (FIRE x %.0f < BOMB x %.0f) + saved" % [(rects63["fire"] as Rect2).get_center().x, (rects63["bomb"] as Rect2).get_center().x])
+				else:
+					print("[SmokeTest] FAIL real handedness OptionButton (left %s, fire %s, bomb %s, disk %s)" % [GameManager.left_handed, rects63["fire"], rects63["bomb"], str((disk63d.get("settings", {}) as Dictionary).get("handedness", "?"))])
+				settings_screen._language_button.selected = 1
+				settings_screen._language_button.item_selected.emit(1)
+				var mm63 := ui_manager.get_screen("main_menu") as MainMenuScreen
+				var play_text63 := ((mm63._buttons["play"]) as Button).text
+				var disk63e := SaveManager.load_data()
+				if GameManager.language == "bn" and play_text63 == "খেলুন" and str((disk63e.get("settings", {}) as Dictionary).get("language", "")) == "bn":
+					print("[SmokeTest] PASS real language OptionButton -> BN live (PLAY button 'খেলুন') + saved")
+				else:
+					print("[SmokeTest] FAIL real language OptionButton (lang %s, PLAY button '%s', disk %s)" % [GameManager.language, play_text63, str((disk63e.get("settings", {}) as Dictionary).get("language", "?"))])
+				_smoke_step = 64
+		64:
+			if _smoke_timer >= 60.9:
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				# Quality back to HIGH first (step 63 left it LOW):
+				# the shake amounts below are exact only at HIGH.
+				settings_screen._quality_button.selected = 0
+				settings_screen._quality_button.item_selected.emit(0)
+				# CheckButton, real path: a tap toggles
+				# button_pressed and emits toggled — assigning
+				# button_pressed does exactly the same.
+				settings_screen._auto_fire_check.button_pressed = false
+				settings_screen._damage_check.button_pressed = false
+				settings_screen._vibration_check.button_pressed = false
+				settings_screen._shake_check.button_pressed = false
+				var disk64 := SaveManager.load_data()
+				var ds64: Dictionary = disk64.get("settings", {})
+				var flags_off_ok := not GameManager.auto_fire and not GameManager.show_damage_numbers and not GameManager.vibration_enabled and not GameManager.screen_shake_enabled
+				var disk_off_ok := not bool(ds64.get("auto_fire", true)) and not bool(ds64.get("damage_numbers", true)) and not bool(ds64.get("vibration", true)) and not bool(ds64.get("screen_shake", true))
+				if flags_off_ok and disk_off_ok:
+					print("[SmokeTest] PASS real checkbuttons -> auto-fire/damage/vibration/shake OFF live + saved")
+				else:
+					print("[SmokeTest] FAIL real checkbuttons off (auto %s, dmg %s, vib %s, shake %s; disk auto %s dmg %s vib %s shake %s)" % [GameManager.auto_fire, GameManager.show_damage_numbers, GameManager.vibration_enabled, GameManager.screen_shake_enabled, ds64.get("auto_fire", "?"), ds64.get("damage_numbers", "?"), ds64.get("vibration", "?"), ds64.get("screen_shake", "?")])
+				# Damage numbers: suppressed while off, spawn while on.
+				var dmg_before := int(get_damage_number_pool_stats()["active"])
+				spawn_damage_number(2, player.global_position)
+				if int(get_damage_number_pool_stats()["active"]) == dmg_before:
+					print("[SmokeTest] PASS damage numbers suppressed via real checkbutton (off)")
+				else:
+					print("[SmokeTest] FAIL damage number spawned while the real checkbutton has it off")
+				# Screen shake: add_shake is a no-op while off.
+				_shake_trauma = 0.0
+				add_shake(0.5)
+				if is_equal_approx(_shake_trauma, 0.0):
+					print("[SmokeTest] PASS screen shake off via real checkbutton (add_shake no-op)")
+				else:
+					print("[SmokeTest] FAIL screen shake still applied while off (trauma %.2f)" % _shake_trauma)
+				# Vibration: headless cannot feel a buzz — this only
+				# proves vibrate() honours the flag without crashing.
+				GameManager.vibrate(50)
+				print("[SmokeTest] PASS vibrate() no-crash while off (real buzz needs a device)")
+				settings_screen._auto_fire_check.button_pressed = true
+				settings_screen._damage_check.button_pressed = true
+				settings_screen._vibration_check.button_pressed = true
+				settings_screen._shake_check.button_pressed = true
+				GameManager.vibrate(50)
+				spawn_damage_number(2, player.global_position)
+				_shake_trauma = 0.0
+				add_shake(0.5)
+				var disk64b := SaveManager.load_data()
+				var ds64b: Dictionary = disk64b.get("settings", {})
+				if GameManager.auto_fire and GameManager.show_damage_numbers and GameManager.vibration_enabled and GameManager.screen_shake_enabled and bool(ds64b.get("auto_fire", false)) and int(get_damage_number_pool_stats()["active"]) > dmg_before and is_equal_approx(_shake_trauma, 0.5):
+					print("[SmokeTest] PASS real checkbuttons re-enabled (damage spawns, shake trauma 0.5, saved)")
+				else:
+					print("[SmokeTest] FAIL real checkbuttons re-enable (auto %s, dmg %s, vib %s, shake %s, dmg active %d, trauma %.2f)" % [GameManager.auto_fire, GameManager.show_damage_numbers, GameManager.vibration_enabled, GameManager.screen_shake_enabled, int(get_damage_number_pool_stats()["active"]), _shake_trauma])
+				_smoke_step = 65
+		65:
+			if _smoke_timer >= 61.2:
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				settings_screen._quality_button.selected = 1
+				settings_screen._quality_button.item_selected.emit(1)
+				var med_fx := ImpactEffect.new()
+				med_fx.setup(Vector2(640, 360), Color(1, 0.3, 0.6), 120.0, 0.5)
+				var med_shards := med_fx.get_debris_count()
+				var med_fire := med_fx.fireball.visible
+				med_fx.queue_free()
+				if GameManager.get_effect_level() == 1 and not GameManager.low_quality and med_shards == 4 and med_fire:
+					print("[SmokeTest] PASS real quality OptionButton -> MEDIUM live (effect 1, debris capped at 4, fireball on)")
+				else:
+					print("[SmokeTest] FAIL real quality MEDIUM (effect %d, low %s, shards %d, fireball %s)" % [GameManager.get_effect_level(), GameManager.low_quality, med_shards, med_fire])
+				settings_screen._quality_button.selected = 0
+				settings_screen._quality_button.item_selected.emit(0)
+				var high_fx := ImpactEffect.new()
+				high_fx.setup(Vector2(640, 360), Color(1, 0.3, 0.6), 120.0, 0.5)
+				var high_shards := high_fx.get_debris_count()
+				var high_fire := high_fx.fireball.visible
+				var high_smoke := high_fx.smoke.visible
+				high_fx.queue_free()
+				if GameManager.get_effect_level() == 2 and not GameManager.low_quality and high_shards == 12 and high_fire and high_smoke:
+					print("[SmokeTest] PASS real quality OptionButton -> HIGH live (effect 2, 12 shards, fireball + smoke on)")
+				else:
+					print("[SmokeTest] FAIL real quality HIGH (effect %d, low %s, shards %d, fireball %s, smoke %s)" % [GameManager.get_effect_level(), GameManager.low_quality, high_shards, high_fire, high_smoke])
+				_smoke_step = 66
+		66:
+			if _smoke_timer >= 61.5:
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				settings_screen._fps_button.selected = 2
+				settings_screen._fps_button.item_selected.emit(2)
+				if Engine.max_fps == 0:
+					print("[SmokeTest] PASS real FPS OptionButton -> UNLIMITED live (Engine.max_fps 0)")
+				else:
+					print("[SmokeTest] FAIL real FPS UNLIMITED (max_fps %d)" % Engine.max_fps)
+				settings_screen._fps_button.selected = 1
+				settings_screen._fps_button.item_selected.emit(1)
+				settings_screen._difficulty_button.selected = 1
+				settings_screen._difficulty_button.item_selected.emit(1)
+				settings_screen._handedness_button.selected = 0
+				settings_screen._handedness_button.item_selected.emit(0)
+				settings_screen._language_button.selected = 0
+				settings_screen._language_button.item_selected.emit(0)
+				var mm66 := ui_manager.get_screen("main_menu") as MainMenuScreen
+				var play_text66 := ((mm66._buttons["play"]) as Button).text
+				var rects66 := ui_manager.hud.get_touch_button_rects()
+				var disk66 := SaveManager.load_data()
+				var ds66: Dictionary = disk66.get("settings", {})
+				if Engine.max_fps == 60 and GameManager.difficulty == GameManager.Difficulty.NORMAL and not GameManager.left_handed and (rects66["fire"] as Rect2).get_center().x > (rects66["bomb"] as Rect2).get_center().x and GameManager.language == "en" and play_text66 == "PLAY" and str(ds66.get("fps", "")) == "60" and str(ds66.get("language", "")) == "en" and str(ds66.get("handedness", "")) == "right":
+					print("[SmokeTest] PASS real controls restore FPS 60 / NORMAL / RIGHT-handed / EN live + saved")
+				else:
+					print("[SmokeTest] FAIL real controls restore (max_fps %d, difficulty %s, left %s, fire %s, bomb %s, lang %s, PLAY '%s', disk fps %s lang %s hand %s)" % [Engine.max_fps, GameManager.difficulty, GameManager.left_handed, rects66["fire"], rects66["bomb"], GameManager.language, play_text66, str(ds66.get("fps", "?")), str(ds66.get("language", "?")), str(ds66.get("handedness", "?"))])
+				_smoke_step = 67
+		67:
+			if _smoke_timer >= 61.8:
+				# Pointer reachability: do real pointer events
+				# actually reach the controls through the
+				# ScrollContainer / dim / layers? Click the music
+				# slider at 25% of its width (expect ~25) and click
+				# the auto-fire check (expect it to toggle off).
+				# Results are read next step, after the input flush.
+				# NOTE: get_canvas_transform() is WRONG here — it
+				# includes the game camera's +280 y offset, but the
+				# UI lives in CanvasLayer 2, which the camera does
+				# not move. GUI canvas units map to window pixels by
+				# a plain scale (window size / visible rect size).
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				# GUI scale: window pixels per canvas unit. (NOT
+				# DisplayServer.window_get_size — (0,0) headless —
+				# and NOT get_canvas_transform, which includes the
+				# game camera's +280 y offset; the camera does not
+				# move CanvasLayer 2 UI.)
+				var vp_px := Vector2(get_viewport().size)
+				var vis := get_viewport().get_visible_rect().size
+				var gui_scale := Vector2(vp_px.x / vis.x, vp_px.y / vis.y)
+				print("[SmokeTest] pointer test: viewport px %s, visible rect %s, gui scale %s, canvas xform %s" % [vp_px, vis, gui_scale, get_viewport().get_canvas_transform()])
+				var slider_rect := settings_screen._music_slider.get_global_rect()
+				var click_pos := Vector2((slider_rect.position.x + slider_rect.size.x * 0.25) * gui_scale.x, slider_rect.get_center().y * gui_scale.y)
+				var press := InputEventMouseButton.new()
+				press.button_index = MOUSE_BUTTON_LEFT
+				press.pressed = true
+				press.position = click_pos
+				get_viewport().push_input(press)
+				var motion := InputEventMouseMotion.new()
+				motion.position = click_pos
+				motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+				get_viewport().push_input(motion)
+				var release := InputEventMouseButton.new()
+				release.button_index = MOUSE_BUTTON_LEFT
+				release.pressed = false
+				release.position = click_pos
+				get_viewport().push_input(release)
+				var check_rect := settings_screen._auto_fire_check.get_global_rect()
+				var check_pos := Vector2(check_rect.get_center().x * gui_scale.x, check_rect.get_center().y * gui_scale.y)
+				var press2 := InputEventMouseButton.new()
+				press2.button_index = MOUSE_BUTTON_LEFT
+				press2.pressed = true
+				press2.position = check_pos
+				get_viewport().push_input(press2)
+				var release2 := InputEventMouseButton.new()
+				release2.button_index = MOUSE_BUTTON_LEFT
+				release2.pressed = false
+				release2.position = check_pos
+				get_viewport().push_input(release2)
+				# Touch tap (the real device path — Ben is on a
+				# phone): tap the damage-numbers check and expect
+				# it to toggle off. NOTE: push_input() bypasses the
+				# viewport's touch->mouse emulation (Godot 4 GUI
+				# controls only ever see the emulated mouse event),
+				# so a raw touch through push_input does nothing.
+				# Input.parse_input_event() is the OS entry point
+				# and DOES emulate — that is what a real tap does.
+				var dmg_rect := settings_screen._damage_check.get_global_rect()
+				var dmg_pos := Vector2(dmg_rect.get_center().x * gui_scale.x, dmg_rect.get_center().y * gui_scale.y)
+				var touch_press := InputEventScreenTouch.new()
+				touch_press.index = 0
+				touch_press.pressed = true
+				touch_press.position = dmg_pos
+				Input.parse_input_event(touch_press)
+				var touch_release := InputEventScreenTouch.new()
+				touch_release.index = 0
+				touch_release.pressed = false
+				touch_release.position = dmg_pos
+				Input.parse_input_event(touch_release)
+				print("[SmokeTest] pointer test: clicked music slider at %s (rect %s) and auto-fire check at %s (rect %s); touch-tapped damage check at %s (rect %s)" % [click_pos, slider_rect, check_pos, check_rect, dmg_pos, dmg_rect])
+				_smoke_step = 68
+		68:
+			if _smoke_timer >= 62.4:
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				var slider_val := settings_screen._music_slider.value
+				if slider_val >= 22.0 and slider_val <= 28.0 and is_equal_approx(AudioManager.music_volume, slider_val / 100.0):
+					print("[SmokeTest] PASS pointer click reaches the music slider (value %.0f, live volume %.2f)" % [slider_val, AudioManager.music_volume])
+				else:
+					print("[SmokeTest] FAIL pointer click did not move the music slider (value %.1f, live volume %.2f)" % [slider_val, AudioManager.music_volume])
+				if not GameManager.auto_fire:
+					print("[SmokeTest] PASS pointer click toggles the auto-fire check (now off)")
+				else:
+					print("[SmokeTest] FAIL pointer click did not toggle the auto-fire check (still on)")
+				if not GameManager.show_damage_numbers:
+					print("[SmokeTest] PASS touch tap toggles the damage-numbers check (now off)")
+				else:
+					print("[SmokeTest] FAIL touch tap did not toggle the damage-numbers check (still on)")
+				settings_screen._music_slider.value = 80.0
+				settings_screen._auto_fire_check.button_pressed = true
+				settings_screen._damage_check.button_pressed = true
+				# Reset-to-defaults through the REAL reset button
+				# (two taps: arm, then confirm).
+				settings_screen._reset_settings_button.pressed.emit()
+				settings_screen._reset_settings_button.pressed.emit()
+				var disk68 := SaveManager.load_data()
+				var ds68: Dictionary = disk68.get("settings", {})
+				if is_equal_approx(AudioManager.music_volume, 0.8) and is_equal_approx(AudioManager.sfx_volume, 0.8) and Engine.max_fps == 60 and GameManager.graphics_quality == GameManager.GraphicsQuality.HIGH and GameManager.language == "en" and is_equal_approx(GameManager.control_sensitivity, 1.0) and not GameManager.left_handed and GameManager.auto_fire and GameManager.difficulty == GameManager.Difficulty.NORMAL and str(ds68.get("fps", "")) == "60" and str(ds68.get("quality", "")) == "high" and str(ds68.get("language", "")) == "en":
+					print("[SmokeTest] PASS real reset-settings button restores defaults live + saved")
+				else:
+					print("[SmokeTest] FAIL real reset-settings (music %.2f, sfx %.2f, fps %d, quality %s, lang %s, sens %.2f, left %s, auto %s, diff %s)" % [AudioManager.music_volume, AudioManager.sfx_volume, Engine.max_fps, GameManager.graphics_quality, GameManager.language, GameManager.control_sensitivity, GameManager.left_handed, GameManager.auto_fire, GameManager.difficulty])
+				_smoke_step = 69
+		69:
+			if _smoke_timer >= 62.8:
+				# A3 (2026-12-08): sensitivity must be applied ONCE.
+				# The joystick must return its RAW output (player.gd
+				# applies sensitivity for all input uniformly); at
+				# 0.5x a 60 px drag (60/84 = 0.714 raw) must read
+				# 0.714, not 0.357 (0.714 x 0.5, the old double bug).
+				start_game()
+				GameManager.lives = 99
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				settings_screen._sensitivity_slider.value = 0.5
+				var _vp69 := get_viewport().get_visible_rect().size
+				var _drag_from := Vector2(_vp69.x * 0.5, _vp69.y * 0.4)
+				_joy_touch_press(_drag_from)
+				_joy_touch_drag(_drag_from + Vector2(0, 60), _drag_from)
+				var _joy_out69 := joystick.get_output()
+				if joystick.is_active() and absf(_joy_out69.y - 60.0 / 84.0) < 0.05 and absf(_joy_out69.x) < 0.1:
+					print("[SmokeTest] PASS joystick output is raw at 0.5x sensitivity (output %s, not sensitivity-squared)" % _joy_out69)
+				else:
+					print("[SmokeTest] FAIL joystick output at 0.5x sensitivity (output %s, expected ~(0, 0.714))" % _joy_out69)
+				_joy_touch_release(_drag_from + Vector2(0, 60))
+				# Player speed: a raw 1.0 input vector must move at
+				# speed x 0.5 (single application, in player.gd).
+				player.debug_input_vector = Vector2(1.0, 0.0)
+				_smoke_step = 70
+		70:
+			if _smoke_timer >= 63.8:
+				var expected70 := player.speed * 0.5
+				if absf(player.velocity.x - expected70) < 40.0:
+					print("[SmokeTest] PASS player speed is 0.5x at 0.5x sensitivity (velocity %.0f, expected %.0f)" % [player.velocity.x, expected70])
+				else:
+					print("[SmokeTest] FAIL player speed at 0.5x sensitivity (velocity %.0f, expected %.0f)" % [player.velocity.x, expected70])
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				settings_screen._sensitivity_slider.value = 1.5
+				_smoke_step = 71
+		71:
+			if _smoke_timer >= 64.6:
+				var expected71 := player.speed * 1.5
+				if absf(player.velocity.x - expected71) < 60.0:
+					print("[SmokeTest] PASS player speed is 1.5x at 1.5x sensitivity (velocity %.0f, expected %.0f)" % [player.velocity.x, expected71])
+				else:
+					print("[SmokeTest] FAIL player speed at 1.5x sensitivity (velocity %.0f, expected %.0f)" % [player.velocity.x, expected71])
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				settings_screen._sensitivity_slider.value = 1.0
+				player.debug_input_vector = Vector2.ZERO
+				player.velocity = Vector2.ZERO
+				_smoke_step = 72
+		72:
+			if _smoke_timer >= 65.0:
+				# Auto-fire behaviour through the REAL checkbutton:
+				# off must stop all new bullets. Clear the pool
+				# first: in a tall portrait world (2275 units) a
+				# leftover bullet needs ~3 s to fly off-screen, so
+				# without this the next step would see leftovers
+				# and wrongly fail — any bullet active after the
+				# clear can only be a new spawn.
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				settings_screen._auto_fire_check.button_pressed = false
+				_player_bullet_pool.release_all()
+				_smoke_step = 73
+		73:
+			if _smoke_timer >= 66.8:
+				if _player_bullet_pool.active_count() == 0 and not GameManager.auto_fire:
+					print("[SmokeTest] PASS auto-fire off via real checkbutton stops shooting (0 active bullets)")
+				else:
+					print("[SmokeTest] FAIL auto-fire off (active bullets %d, auto_fire %s)" % [_player_bullet_pool.active_count(), GameManager.auto_fire])
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				settings_screen._damage_check.button_pressed = false
+				var dmg_before := int(get_damage_number_pool_stats()["active"])
+				spawn_damage_number(2, player.global_position)
+				var dmg_off_ok := int(get_damage_number_pool_stats()["active"]) == dmg_before
+				settings_screen._damage_check.button_pressed = true
+				spawn_damage_number(2, player.global_position)
+				var dmg_on_ok := int(get_damage_number_pool_stats()["active"]) > dmg_before
+				if dmg_off_ok and dmg_on_ok:
+					print("[SmokeTest] PASS damage numbers off/on via real checkbutton during gameplay")
+				else:
+					print("[SmokeTest] FAIL damage numbers via real checkbutton in gameplay (off_ok %s, on_ok %s)" % [dmg_off_ok, dmg_on_ok])
+				settings_screen._auto_fire_check.button_pressed = true
+				_smoke_step = 74
+		74:
+			if _smoke_timer >= 67.4:
+				if GameManager.auto_fire and _player_bullet_pool.active_count() > 0:
+					print("[SmokeTest] PASS auto-fire on via real checkbutton resumes shooting (%d active bullets)" % _player_bullet_pool.active_count())
+				else:
+					print("[SmokeTest] FAIL auto-fire on (active bullets %d, auto_fire %s)" % [_player_bullet_pool.active_count(), GameManager.auto_fire])
+				ui_manager.request_quit_to_menu()
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				settings_screen.reset_settings()
+				_smoke_step = 75
+		75:
+			if _smoke_timer >= 67.8:
+				# P0 repro (2026-12-08): settings opened from the
+				# PAUSE menu, then BACK. Correct: BACK returns to
+				# the pause overlay (run still paused, resumable).
+				# Bug: the pause menu opens settings with no
+				# return target, so BACK falls through to the main
+				# menu with the tree STILL paused and state PAUSED
+				# (no run banking, no unpause) — the next PLAY
+				# starts a frozen game, which reads as "my settings
+				# change did nothing".
+				start_game()
+				GameManager.lives = 99
+				pause_game()
+				var pause_screen := ui_manager.get_screen("pause") as PauseMenuScreen
+				pause_screen._settings_button.pressed.emit()
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				settings_screen._fps_button.selected = 0
+				settings_screen._fps_button.item_selected.emit(0)
+				var fps_while_paused_ok := Engine.max_fps == 30
+				settings_screen._back_button.pressed.emit()
+				var back_ok := ui_manager.overlay_visible("pause") and GameManager.state == GameManager.State.PAUSED and get_tree().paused
+				var main_menu_shown := (ui_manager.get_screen("main_menu") as MenuScreen).visible
+				if fps_while_paused_ok and back_ok and not main_menu_shown:
+					print("[SmokeTest] PASS settings from pause: FPS 30 applies while paused, BACK returns to pause overlay")
+				else:
+					print("[SmokeTest] FAIL settings from pause (fps30 %s, back_to_pause %s, main_menu_shown %s, state %s, tree.paused %s)" % [fps_while_paused_ok, back_ok, main_menu_shown, GameManager.state, get_tree().paused])
+				# Clean up deterministically from either outcome.
+				if ui_manager.overlay_visible("pause"):
+					ui_manager.request_resume()
+				ui_manager.request_quit_to_menu()
+				settings_screen._fps_button.selected = 1
+				settings_screen._fps_button.item_selected.emit(1)
+				_smoke_step = 76
+		76:
+			if _smoke_timer >= 68.4:
+				# UI review: the suite continues into the appended
+				# layout checks (steps 77+); the final appended step
+				# shuts audio down and quits.
+				ui_manager.show_main_menu()
+				_smoke_step = 77
+		77:
+			if _smoke_timer >= 68.8:
+				# A1 layout: main-menu panel inside the viewport, no
+				# clipped button, no vertically-wrapped label, and
+				# the two-column layout exactly when aspect >= 1.9.
+				var mm := ui_manager.get_screen("main_menu") as MainMenuScreen
+				var vp77 := get_viewport().get_visible_rect().size
+				var aspect77 := vp77.x / maxf(vp77.y, 1.0)
+				var layout_err := _smoke_check_screen_layout(mm, "main menu")
+				var two_col_ok := mm.is_two_column_layout() == (aspect77 >= 1.9)
+				var col_ok := true
+				if mm.is_two_column_layout():
+					var logo_x := (mm._logo as TextureRect).get_global_rect().get_center().x
+					for key in mm._buttons:
+						if ((mm._buttons[key]) as Button).get_global_rect().get_center().x <= logo_x:
+							col_ok = false
+				else:
+					var content_w := mm.content_box().size.x
+					for key in mm._buttons:
+						if ((mm._buttons[key]) as Button).size.x < content_w - 4.0:
+							col_ok = false
+				if layout_err == "" and two_col_ok and col_ok:
+					print("[SmokeTest] PASS main-menu layout at %.0fx%.0f (aspect %.2f, two-column %s, panel %s)" % [vp77.x, vp77.y, aspect77, mm.is_two_column_layout(), mm.get_panel_rect()])
+				else:
+					print("[SmokeTest] FAIL main-menu layout (err '%s', two_col_ok %s aspect %.2f, col_ok %s)" % [layout_err, two_col_ok, aspect77, col_ok])
+				ui_manager.show_screen("ship_select")
+				_smoke_step = 78
+		78:
+			if _smoke_timer >= 69.2:
+				# A5: ship-select cards share the grid width and no
+				# description is clipped past its card edge.
+				var ship_screen := ui_manager.get_screen("ship_select") as ShipSelectScreen
+				var layout_err := _smoke_check_screen_layout(ship_screen, "ship select")
+				var grid := ship_screen._cards_grid
+				var cards_ok := grid != null and grid.get_child_count() >= 2
+				var descs_ok := true
+				var viper_desc_ok := false
+				if grid != null:
+					for card in grid.get_children():
+						var card_rect := (card as PanelContainer).get_global_rect()
+						if (card as PanelContainer).size.x < grid.size.x / 2.0 - 20.0:
+							cards_ok = false
+						for box_child in (card as PanelContainer).get_children():
+							for w in (box_child as VBoxContainer).get_children():
+								if w is Label and (w as Label).autowrap_mode != TextServer.AUTOWRAP_OFF:
+									var lr := (w as Label).get_global_rect()
+									if not card_rect.grow(1.0).encloses(lr):
+										descs_ok = false
+									if (w as Label).text == "Fast attack craft. High firepower, thin armour.":
+										viper_desc_ok = true
+				if layout_err == "" and cards_ok and descs_ok and viper_desc_ok:
+					print("[SmokeTest] PASS ship-select layout (cards share grid width, Viper description inside its card, panel %s)" % ship_screen.get_panel_rect())
+				else:
+					print("[SmokeTest] FAIL ship-select layout (err '%s', cards_ok %s, descs_ok %s, viper_desc %s)" % [layout_err, cards_ok, descs_ok, viper_desc_ok])
+				ui_manager.show_screen("hangar")
+				_smoke_step = 79
+		79:
+			if _smoke_timer >= 69.6:
+				# A1: hangar rows span the full content width.
+				var hangar := ui_manager.get_screen("hangar") as HangarScreen
+				var layout_err := _smoke_check_screen_layout(hangar, "hangar")
+				var rows_ok := true
+				var rows_seen := 0
+				for row in hangar._rows_box.get_children():
+					if row is PanelContainer:
+						rows_seen += 1
+						if (row as PanelContainer).size.x < hangar.content_box().size.x - 4.0:
+							rows_ok = false
+				if layout_err == "" and rows_ok and rows_seen >= 5:
+					print("[SmokeTest] PASS hangar layout (%d rows full-width, panel %s)" % [rows_seen, hangar.get_panel_rect()])
+				else:
+					print("[SmokeTest] FAIL hangar layout (err '%s', rows_ok %s, rows %d)" % [layout_err, rows_ok, rows_seen])
+				ui_manager.show_screen("settings")
+				_smoke_step = 80
+		80:
+			if _smoke_timer >= 70.0:
+				# A1: settings sliders span the full content width.
+				var settings_screen := ui_manager.get_screen("settings") as SettingsScreen
+				var layout_err := _smoke_check_screen_layout(settings_screen, "settings")
+				var content_w := settings_screen.content_box().size.x
+				var sliders_ok := settings_screen._music_slider.size.x >= content_w - 4.0 and settings_screen._sfx_slider.size.x >= content_w - 4.0 and settings_screen._sensitivity_slider.size.x >= content_w - 4.0
+				if layout_err == "" and sliders_ok:
+					print("[SmokeTest] PASS settings layout (sliders full-width %.0f px, panel %s)" % [settings_screen._music_slider.size.x, settings_screen.get_panel_rect()])
+				else:
+					print("[SmokeTest] FAIL settings layout (err '%s', sliders_ok %s, music slider %.0f vs content %.0f)" % [layout_err, sliders_ok, settings_screen._music_slider.size.x, content_w])
+				ui_manager.show_screen("level_select")
+				_smoke_step = 81
+		81:
+			if _smoke_timer >= 70.4:
+				var level_screen := ui_manager.get_screen("level_select") as MenuScreen
+				var layout_err := _smoke_check_screen_layout(level_screen, "level select")
+				if layout_err == "":
+					print("[SmokeTest] PASS level-select layout (panel %s)" % level_screen.get_panel_rect())
+				else:
+					print("[SmokeTest] FAIL level-select layout (err '%s')" % layout_err)
+				ui_manager.show_screen("achievements")
+				_smoke_step = 82
+		82:
+			if _smoke_timer >= 70.8:
+				var ach_screen := ui_manager.get_screen("achievements") as MenuScreen
+				var layout_err := _smoke_check_screen_layout(ach_screen, "achievements")
+				if layout_err == "":
+					print("[SmokeTest] PASS achievements layout (panel %s)" % ach_screen.get_panel_rect())
+				else:
+					print("[SmokeTest] FAIL achievements layout (err '%s')" % layout_err)
+				ui_manager.show_screen("credits")
+				_smoke_step = 83
+		83:
+			if _smoke_timer >= 71.2:
+				var credits_screen := ui_manager.get_screen("credits") as MenuScreen
+				var layout_err := _smoke_check_screen_layout(credits_screen, "credits")
+				if layout_err == "":
+					print("[SmokeTest] PASS credits layout (panel %s)" % credits_screen.get_panel_rect())
+				else:
+					print("[SmokeTest] FAIL credits layout (err '%s')" % layout_err)
+				ui_manager.show_main_menu()
+				_smoke_step = 84
+		84:
+			if _smoke_timer >= 71.6:
+				# P0 (2026-12-08, Ben's v3 playtest: "enemy doesn't
+				# die"): the old suite only ever hurt the boss with
+				# DIRECT take_hit calls — never with live player
+				# bullets. This check fires REAL pooled bullets at a
+				# REAL boss and asserts its HP drops. The ship tracks
+				# the boss's x every frame so auto-fire lands.
+				start_game()
+				GameManager.lives = 99
+				debug_spawn_boss()
+				if _boss != null and is_instance_valid(_boss):
+					_smoke_boss_hp0 = _boss.hp
+					print("[SmokeTest] boss live-bullet check started (hp %d)" % _smoke_boss_hp0)
+				else:
+					_smoke_boss_hp0 = -1
+					print("[SmokeTest] FAIL boss did not spawn for live-bullet check")
+				_smoke_step = 85
+			elif _boss != null and is_instance_valid(_boss) and player != null and is_instance_valid(player):
+				# Track the boss from the frame the step starts (the
+				# boss only exists after the timer gate above).
+				player.global_position.x = _boss.global_position.x
+				player.debug_input_vector = Vector2.ZERO
+		85:
+			if _boss != null and is_instance_valid(_boss) and player != null and is_instance_valid(player):
+				player.global_position.x = _boss.global_position.x
+				player.debug_input_vector = Vector2.ZERO
+			if _smoke_timer >= 75.6:
+				if _smoke_boss_hp0 > 0 and _boss != null and is_instance_valid(_boss):
+					if _boss.hp <= _smoke_boss_hp0 - 3:
+						print("[SmokeTest] PASS boss takes live-bullet damage (hp %d -> %d, no direct take_hit)" % [_smoke_boss_hp0, _boss.hp])
+					else:
+						print("[SmokeTest] FAIL boss did not take live-bullet damage (hp %d -> %d)" % [_smoke_boss_hp0, _boss.hp])
+				elif _smoke_boss_hp0 <= 0:
+					print("[SmokeTest] FAIL boss live-bullet check had no baseline HP")
+				else:
+					print("[SmokeTest] FAIL boss gone before live-bullet check (hp was %d)" % _smoke_boss_hp0)
+				_clear_boss()
+				_smoke_step = 86
+		86:
+			if _smoke_timer >= 76.0:
+				# P0 (2026-12-08, Ben's v3 playtest: "ships collide
+				# but nothing happens"): a ram must hurt BOTH sides.
+				# Auto-fire OFF for this check, so the only thing that
+				# can kill the drone is the contact itself (kamikaze).
+				_on_ui_quit_to_menu_requested()
+				start_game()
+				GameManager.lives = 3
+				GameManager.auto_fire = false
+				player.debug_clear_invulnerability()
+				_smoke_contact_lives0 = GameManager.lives
+				_smoke_contact_drone = debug_spawn_drone(player.global_position)
+				_smoke_step = 87
+		87:
+			if _smoke_timer >= 76.6:
+				var drone_dead := _smoke_contact_drone == null or not is_instance_valid(_smoke_contact_drone)
+				if GameManager.lives == _smoke_contact_lives0 - 1 and drone_dead:
+					print("[SmokeTest] PASS contact is two-sided (lives %d -> %d, rammed drone destroyed)" % [_smoke_contact_lives0, GameManager.lives])
+				else:
+					print("[SmokeTest] FAIL contact not two-sided (lives %d -> %d, drone dead %s)" % [_smoke_contact_lives0, GameManager.lives, drone_dead])
+				GameManager.auto_fire = true
+				_smoke_contact_drone = null
+				_smoke_step = 88
+		88:
+			if _smoke_timer >= 77.0:
+				# P0: the gunner is the worst dead-zone case (73 px
+				# wide sprite, 26 px scene radius before the fix) —
+				# prove live bullets kill it in its lane.
+				player.debug_input_vector = Vector2.ZERO
+				player.velocity = Vector2.ZERO
+				_smoke_gunner2 = debug_spawn_gunner(player.global_position + Vector2(0, -300))
+				_smoke_step = 89
+		89:
+			if _smoke_timer >= 80.0:
+				var gunner_dead := _smoke_gunner2 == null or not is_instance_valid(_smoke_gunner2)
+				if gunner_dead:
+					print("[SmokeTest] PASS gunner killed by live bullets in its lane")
+				else:
+					print("[SmokeTest] FAIL gunner survived live bullets (hp %d)" % _smoke_gunner2.hp)
+				_smoke_gunner2 = null
+				_smoke_step = 91
+		91:
+			if _smoke_timer >= 80.8:
+				# Life system (2026-12-08): clean slate for the
+				# scenarios — stop the live spawner and clear every
+				# stray bullet / asteroid / boss so only the scripted
+				# hits can cost lives. Auto-fire off for determinism.
+				_spawner.stop()
+				_spawner.clear_all()
+				_enemy_bullet_pool.release_all()
+				if _asteroid != null and is_instance_valid(_asteroid):
+					_asteroid.queue_free()
+					_asteroid = null
+				_clear_boss()
+				GameManager.auto_fire = false
+				GameManager.reset_run()
+				GameManager.set_state(GameManager.State.PLAYING)
+				player.reset_player(_player_spawn_position())
+				# Scenario 1: a new game starts with exactly 5 lives.
+				if GameManager.lives == 5 and GameManager.wave == 1 and GameManager.score == 0:
+					print("[SmokeTest] PASS life system: new run starts with exactly 5 lives (wave 1, score 0)")
+				else:
+					print("[SmokeTest] FAIL life system start (lives %d, wave %d, score %d)" % [GameManager.lives, GameManager.wave, GameManager.score])
+				_smoke_step = 92
+		92:
+			if _smoke_timer >= 81.2:
+				# Scenario 2: one hit -> 4 remain, and the ship hides
+				# for the respawn (hit_taken -> _on_player_hit).
+				player.debug_clear_invulnerability()
+				player.take_hit()
+				if GameManager.lives == 4 and player.is_respawning() and not player.visible:
+					print("[SmokeTest] PASS life system: one hit -> 4 lives, ship hidden for respawn")
+				else:
+					print("[SmokeTest] FAIL life system first hit (lives %d, respawning %s, visible %s)" % [GameManager.lives, player.is_respawning(), player.visible])
+				_smoke_step = 93
+		93:
+			if _smoke_timer >= 82.6:
+				# Scenario 4: respawn works — back at the starting
+				# position, visible, invulnerable (~2 s).
+				var back := player.visible and not player.is_respawning()
+				var at_spawn := player.global_position.distance_to(_player_spawn_position()) < 5.0
+				if back and at_spawn and player.is_invulnerable() and GameManager.lives == 4:
+					print("[SmokeTest] PASS life system: respawn at start position with invulnerability (lives 4)")
+				else:
+					print("[SmokeTest] FAIL life system respawn (visible %s, respawning %s, at_spawn %s, invuln %s, lives %d)" % [player.visible, player.is_respawning(), at_spawn, player.is_invulnerable(), GameManager.lives])
+				_smoke_step = 94
+		94:
+			if _smoke_timer >= 82.9:
+				# Scenarios 5 + 6: invulnerability blocks damage, and
+				# multiple rapid hits during it cannot remove
+				# multiple lives.
+				player.take_hit()
+				player.take_hit()
+				player.take_hit()
+				if GameManager.lives == 4:
+					print("[SmokeTest] PASS life system: 3 rapid hits during invulnerability cost 0 lives")
+				else:
+					print("[SmokeTest] FAIL life system invulnerability (lives %d after 3 rapid hits)" % GameManager.lives)
+				_smoke_step = 95
+		95:
+			if _smoke_timer >= 83.3:
+				# Scenario 3: another hit -> 3 remain.
+				player.debug_clear_invulnerability()
+				player.take_hit()
+				if GameManager.lives == 3:
+					print("[SmokeTest] PASS life system: second hit -> 3 lives remain")
+				else:
+					print("[SmokeTest] FAIL life system second hit (lives %d)" % GameManager.lives)
+				_smoke_step = 96
+		96:
+			if _smoke_timer >= 84.6:
+				# Scenario 7 (part 1): a real HEAL power-up dropped
+				# on the player must be collected through the real
+				# area path. (Respawn from step 95 finished ~84.2.)
+				var heal := POWERUP_SCENE.instantiate() as Powerup
+				add_child(heal)
+				heal.setup(Powerup.Type.HEAL, player.global_position)
+				_smoke_step = 97
+		97:
+			if _smoke_timer >= 85.0:
+				# Scenario 7 (part 2): the HEAL restored one life.
+				if GameManager.lives == 4:
+					print("[SmokeTest] PASS life system: HEAL power-up collected, 3 -> 4 lives")
+				else:
+					print("[SmokeTest] FAIL life system HEAL collection (lives %d)" % GameManager.lives)
+				# Scenario 8 (part 1): the cap is 5 — add_life past
+				# the cap refuses and leaves lives at 5.
+				var gained := player.add_life()
+				var refused := not player.add_life()
+				if gained and refused and GameManager.lives == 5:
+					print("[SmokeTest] PASS life system: extra life caps at 5 (add_life refused past max)")
+				else:
+					print("[SmokeTest] FAIL life system max cap (gained %s, refused %s, lives %d)" % [gained, refused, GameManager.lives])
+				# Scenario 8 (part 2): a HEAL collected at max lives
+				# pays +100 score instead of a 6th life.
+				_smoke_life_score0 = GameManager.score
+				var heal_max := POWERUP_SCENE.instantiate() as Powerup
+				add_child(heal_max)
+				heal_max.setup(Powerup.Type.HEAL, player.global_position)
+				_smoke_step = 98
+		98:
+			if _smoke_timer >= 85.4:
+				if GameManager.lives == 5 and GameManager.score == _smoke_life_score0 + 100:
+					print("[SmokeTest] PASS life system: HEAL at max lives pays +100 score, lives stay 5")
+				else:
+					print("[SmokeTest] FAIL life system HEAL at max (lives %d, score %d vs %d + 100)" % [GameManager.lives, GameManager.score, _smoke_life_score0])
+				# Scenario 9: lose all 5 -> Game Over. Each hit is a
+				# separate encounter: finish the respawn, clear the
+				# invulnerability, then take the hit.
+				for i in 5:
+					player.finish_respawn()
+					player.debug_clear_invulnerability()
+					player.take_hit()
+				if GameManager.lives == 0 and GameManager.state == GameManager.State.GAME_OVER:
+					print("[SmokeTest] PASS life system: losing all 5 lives -> Game Over")
+				else:
+					print("[SmokeTest] FAIL life system game over (lives %d, state %s)" % [GameManager.lives, GameManager.state])
+				_smoke_step = 99
+		99:
+			if _smoke_timer >= 85.8:
+				# Scenario 10: restart starts a fresh run with 5
+				# lives — no leaked lives, wave or score.
+				start_game(1)
+				if GameManager.lives == 5 and GameManager.wave == 1 and GameManager.score == 0 and player.visible and not player.is_respawning():
+					print("[SmokeTest] PASS life system: restart starts a fresh run with 5 lives (wave 1, score 0)")
+				else:
+					print("[SmokeTest] FAIL life system restart (lives %d, wave %d, score %d, visible %s)" % [GameManager.lives, GameManager.wave, GameManager.score, player.visible])
+				_smoke_step = 100
+		100:
+			if _smoke_timer >= 86.2:
+				# Scenario 11: pause/resume changes nothing — no
+				# lives lost, no enemies spawned by resuming.
+				var lives_before := GameManager.lives
+				_smoke_life_enemies0 = _spawner.active_enemy_count()
+				pause_game()
+				var paused_ok := GameManager.state == GameManager.State.PAUSED and get_tree().paused and GameManager.lives == lives_before
+				resume_game()
+				var resumed_ok := GameManager.state == GameManager.State.PLAYING and not get_tree().paused and GameManager.lives == lives_before and _spawner.active_enemy_count() == _smoke_life_enemies0 and player.visible
+				GameManager.auto_fire = true
+				if paused_ok and resumed_ok:
+					print("[SmokeTest] PASS life system: pause/resume keeps 5 lives, no duplicate spawns")
+				else:
+					print("[SmokeTest] FAIL life system pause/resume (paused_ok %s, resumed_ok %s, lives %d)" % [paused_ok, resumed_ok, GameManager.lives])
+				_smoke_step = 101
+		101:
+			if _smoke_timer >= 87.0:
+				AudioManager.shutdown_audio()
 				print("[SmokeTest] DONE — quitting")
 				get_tree().quit()

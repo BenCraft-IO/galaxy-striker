@@ -197,13 +197,6 @@ func _process(delta: float) -> void:
 		piece["pos"] = p
 		piece["rot"] = float(piece["rot"]) + float(piece["spin"]) * delta
 	queue_redraw()
-	for piece in _debris:
-		var vel: Vector2 = piece["vel"]
-		var p: Vector2 = piece["pos"]
-		p += vel * delta
-		piece["pos"] = p
-		piece["rot"] = float(piece["rot"]) + float(piece["spin"]) * delta
-	queue_redraw()
 
 
 func _draw() -> void:

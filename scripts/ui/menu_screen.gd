@@ -55,6 +55,14 @@ func _ready() -> void:
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_panel.add_child(_scroll)
 	_content = UIStyle.make_vbox(_scroll, 14)
+	# A1 fix (2026-12-08): the ScrollContainer sizes its child to the
+	# child's minimum size, so without EXPAND_FILL the VBox was only
+	# as wide as its widest child (~570 px) while the panel is
+	# 900-1100 px — every screen sat in a narrow left column with
+	# the right half of the panel empty. EXPAND_FILL makes the
+	# content fill the panel width (and its FILL children stretch
+	# with it: buttons, sliders, hangar rows, ship-select grid).
+	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title_label = UIStyle.make_title(screen_title, UIStyle.FONT_HEADING, UIStyle.COLOR_VIOLET)
 	_content.add_child(_title_label)
 	_build_content()

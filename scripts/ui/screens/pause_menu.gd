@@ -31,7 +31,7 @@ func _build_content() -> void:
 	_content.add_child(restart)
 	var settings := UIStyle.make_button("SETTINGS", 22, UIStyle.COLOR_VIOLET)
 	_settings_button = settings
-	settings.pressed.connect(func() -> void: ui.show_screen("settings"))
+	settings.pressed.connect(func() -> void: ui.show_screen("settings", "pause"))
 	_content.add_child(settings)
 	var menu := UIStyle.make_button("MAIN MENU", 22, UIStyle.COLOR_MUTED)
 	_menu_button = menu

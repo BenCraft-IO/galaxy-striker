@@ -16,12 +16,19 @@ const DEFAULT_SPEED: float = 320.0
 const MARGIN: float = 80.0
 const ORB_BASE_SCALE: Vector2 = Vector2(0.7, 0.7)
 const MISSILE_BASE_SCALE: Vector2 = Vector2(0.7, 0.7)
+# A11 (2026-12-08): fading trail (same distance-based scheme as the
+# player bolt — no extra nodes, drawn in _draw).
+const TRAIL_POINTS: int = 8
+const TRAIL_SPACING: float = 10.0
+const ORB_TRAIL_COLOR: Color = Color(1.0, 0.25, 0.65)
+const MISSILE_TRAIL_COLOR: Color = Color(1.0, 0.6, 0.2)
 
 var direction: Vector2 = Vector2.DOWN
 var speed: float = DEFAULT_SPEED
 var kind: int = Kind.ORB
 var _pool: ObjectPool = null
 var _pulse: float = 0.0
+var _trail: Array[Vector2] = []
 
 @onready var orb_sprite: Sprite2D = $OrbSprite
 @onready var missile_sprite: Sprite2D = $MissileSprite
@@ -56,6 +63,8 @@ func launch(spawn_position: Vector2, travel_direction: Vector2, launch_speed: fl
 	global_position = spawn_position
 	direction = travel_direction.normalized()
 	speed = launch_speed
+	_trail.clear()
+	_trail.append(global_position)
 	# Pooled instances keep their last kind; reset to the orb unless
 	# the spawner set a kind right after launch.
 	set_kind(kind)
@@ -74,6 +83,7 @@ func deactivate() -> void:
 
 func _deactivate_self() -> void:
 	visible = false
+	_trail.clear()
 	set_process(false)
 	set_physics_process(false)
 	set_deferred("monitoring", false)
@@ -86,11 +96,17 @@ func _process(delta: float) -> void:
 	if kind == Kind.ORB:
 		var pulse_scale := 1.0 + 0.08 * sin(_pulse * 10.0)
 		orb_sprite.scale = ORB_BASE_SCALE * pulse_scale
-		queue_redraw()
+	# A11: the trail redraws every frame for both kinds (the old code
+	# only redrew orbs for the pulse).
+	queue_redraw()
 
 
 func _physics_process(delta: float) -> void:
 	global_position += direction * speed * delta
+	if _trail.is_empty() or global_position.distance_to(_trail[_trail.size() - 1]) >= TRAIL_SPACING:
+		_trail.append(global_position)
+		if _trail.size() > TRAIL_POINTS:
+			_trail.remove_at(0)
 	# Bug fix 2026-12-08: despawn outside the VISIBLE world rect, not
 	# the window size in pixels (same wrong-space bug as the player
 	# clamp — on Ben's 2:1 phone bullets flew ~700 px past the screen
@@ -101,6 +117,15 @@ func _physics_process(delta: float) -> void:
 
 
 func _draw() -> void:
+	# A11: fading trail behind the projectile — magenta for orbs,
+	# orange for missiles (tapering, newest = most opaque).
+	if _trail.size() >= 2:
+		var base := ORB_TRAIL_COLOR if kind == Kind.ORB else MISSILE_TRAIL_COLOR
+		for i in range(1, _trail.size()):
+			var t := float(i) / float(_trail.size() - 1)
+			var a := to_local(_trail[i - 1])
+			var b := to_local(_trail[i])
+			draw_line(a, b, Color(base.r, base.g, base.b, 0.5 * t), 1.0 + 3.5 * t, true)
 	# Orb only: a soft magenta halo behind the purple orb sprite.
 	# Missiles carry their own flame in the sprite, so no drawn glow.
 	if kind != Kind.ORB:

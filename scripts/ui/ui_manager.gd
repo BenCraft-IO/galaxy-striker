@@ -250,8 +250,8 @@ func show_victory(wave_award: Dictionary, boss_award: Dictionary, cleared_wave: 
 	show_overlay("victory")
 
 
-func show_game_over(score: int, best: int, coins: int, wave: int) -> void:
-	(_screens["game_over"] as GameOverScreen).set_results(score, best, coins, wave)
+func show_game_over(score: int, best: int, coins: int, wave: int, kills: int = 0) -> void:
+	(_screens["game_over"] as GameOverScreen).set_results(score, best, coins, wave, kills)
 	show_hud(false)
 	show_overlay("game_over")
 

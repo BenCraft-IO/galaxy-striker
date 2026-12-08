@@ -62,14 +62,31 @@ var _pause_button: Button
 
 
 ## Small ship icons for the lives display — drawn, never a font glyph.
+## Life system (2026-12-08): 5 hearts, one per life. When a life is
+## lost, the emptied slot pulses red briefly so the loss reads at a
+## glance instead of only as a smaller count.
 class LivesDisplay:
 	extends Control
-	var lives: int = 3
-	var max_lives: int = 4
+	var lives: int = 5
+	var max_lives: int = 5
+	var _pulse_slot: int = -1
+	var _pulse_timer: float = 0.0
 
 	func set_lives(value: int) -> void:
+		if value < lives:
+			_pulse_slot = value
+			_pulse_timer = 0.45
+			set_process(true)
 		lives = value
 		queue_redraw()
+
+	func _process(delta: float) -> void:
+		if _pulse_timer > 0.0:
+			_pulse_timer -= delta
+			queue_redraw()
+			if _pulse_timer <= 0.0:
+				_pulse_slot = -1
+				set_process(false)
 
 	func _draw() -> void:
 		var size := 22.0
@@ -85,6 +102,15 @@ class LivesDisplay:
 			])
 			if i < lives:
 				draw_colored_polygon(points, Color(0.35, 0.9, 1.0))
+			elif i == _pulse_slot and _pulse_timer > 0.0:
+				# Lost heart: pulsing red outline, shrinking as the
+				# pulse fades.
+				var t := _pulse_timer / 0.45
+				var s := 1.0 + 0.35 * t
+				var pulse_points := PackedVector2Array()
+				for p in points:
+					pulse_points.append(Vector2(x, y) + (p - Vector2(x, y)) * s)
+				draw_polyline(PackedVector2Array([pulse_points[0], pulse_points[1], pulse_points[2], pulse_points[3], pulse_points[0]]), Color(1.0, 0.35, 0.3, 0.4 + 0.6 * t), 2.0)
 			else:
 				draw_polyline(PackedVector2Array([points[0], points[1], points[2], points[3], points[0]]), Color(0.5, 0.5, 0.65, 0.6), 2.0)
 
@@ -451,7 +477,7 @@ func _build_top_bar() -> void:
 	_shield_label.visible = false
 	left.add_child(_shield_label)
 	_lives_display = LivesDisplay.new()
-	_lives_display.custom_minimum_size = Vector2(130, 24)
+	_lives_display.custom_minimum_size = Vector2(152, 24)
 	_lives_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left.add_child(_lives_display)
 

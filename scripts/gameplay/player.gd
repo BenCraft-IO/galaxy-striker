@@ -25,7 +25,6 @@ const INVULN_TIME: float = 2.0
 const SHIELD_INVULN_TIME: float = 0.8
 const SPAWN_GRACE: float = 1.0
 const MARGIN: float = 36.0
-const MAX_LIVES: int = 4
 const MAX_SHIELD_CHARGES: int = 3
 const RAPID_FIRE_MULTIPLIER: float = 0.55
 # Ship id (data/ships.json) -> atlas sprite. Widths are normalised in
@@ -50,6 +49,8 @@ var fire_interval: float = FIRE_INTERVAL_BASE
 var shield_charges: int = 0
 
 var _dead: bool = false
+var _respawning: bool = false
+var _spawn_pos: Vector2 = Vector2.ZERO
 var _invuln_timer: float = 0.0
 var _blink_accum: float = 0.0
 var _shoot_cooldown: float = 0.0
@@ -61,6 +62,7 @@ var _rapid_timer: float = 0.0
 @onready var shield_ring: ShieldRing = $Visual/ShieldRing
 
 var _flame_timer: float = 0.0
+var _flame_thrust: float = 0.0  # A11: smoothed 0..1 throttle for the flame
 
 
 func _ready() -> void:
@@ -71,8 +73,10 @@ func _ready() -> void:
 
 func reset_player(spawn_pos: Vector2) -> void:
 	global_position = spawn_pos
+	_spawn_pos = spawn_pos
 	velocity = Vector2.ZERO
 	_dead = false
+	_respawning = false
 	visible = true
 	visual.visible = true
 	visual.rotation = 0.0
@@ -120,12 +124,32 @@ func _apply_ship_sprite() -> void:
 
 
 ## Power-up hooks (called by the Powerup on collection).
+## Life cap is the single source of truth: GameManager.MAX_LIVES (5).
+## The old PlayerShip-local MAX_LIVES (4) duplicate is gone.
 func add_life() -> bool:
-	if GameManager.lives >= MAX_LIVES:
+	if GameManager.lives >= GameManager.MAX_LIVES:
 		return false
-	GameManager.lives = mini(MAX_LIVES, GameManager.lives + 1)
+	GameManager.lives = mini(GameManager.MAX_LIVES, GameManager.lives + 1)
 	GameManager.lives_changed.emit(GameManager.lives)
 	return true
+
+
+## Respawn (life system, 2026-12-08): Main calls this pair on a
+## non-fatal life loss. begin_respawn hides/disables the ship while
+## the respawn explosion plays; finish_respawn puts it back at the
+## starting position with a full ~2 s of invulnerability (INVULN_TIME).
+## Score, coins, XP and wave are untouched — only the ship resets.
+func begin_respawn() -> void:
+	_respawning = true
+	visible = false
+	set_deferred("monitoring", false)
+	set_physics_process(false)
+
+
+func finish_respawn() -> void:
+	reset_player(_spawn_pos)
+	_invuln_timer = INVULN_TIME
+	_blink_accum = 0.0
 
 
 func add_shield_charge() -> void:
@@ -146,7 +170,7 @@ func set_shield(active: bool) -> void:
 
 
 func take_hit() -> void:
-	if _dead or _invuln_timer > 0.0:
+	if _dead or _respawning or _invuln_timer > 0.0:
 		return
 	if GameManager.state != GameManager.State.PLAYING:
 		return
@@ -176,6 +200,16 @@ func debug_clear_invulnerability() -> void:
 	visual.visible = true
 
 
+## Life-system test hooks (smoke suite): is the ship currently
+## invulnerable / mid-respawn? (The timers themselves stay private.)
+func is_invulnerable() -> bool:
+	return _invuln_timer > 0.0
+
+
+func is_respawning() -> bool:
+	return _respawning
+
+
 func try_shoot() -> void:
 	if _dead or GameManager.state != GameManager.State.PLAYING:
 		return
@@ -193,7 +227,7 @@ func try_special() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _dead:
+	if _dead or _respawning:
 		return
 	_shoot_cooldown = maxf(0.0, _shoot_cooldown - delta)
 	_rapid_timer = maxf(0.0, _rapid_timer - delta)
@@ -227,7 +261,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
-	if _dead:
+	if _dead or _respawning:
 		return
 	# Invulnerability blink.
 	if _invuln_timer > 0.0:
@@ -240,11 +274,18 @@ func _process(delta: float) -> void:
 			visual.visible = true
 	# Engine flame flicker (sprite): scale around the base scale and
 	# flicker the alpha — the sprite's own blue flame colour is kept.
+	# A11: the old flicker was pure random. It now also answers the
+	# throttle — a smoothed thrust factor (0 idle .. 1 full speed)
+	# stretches the flame longer and brighter when the ship moves fast,
+	# while the random element keeps the organic flicker.
+	var thrust_target := clampf(velocity.length() / maxf(1.0, speed), 0.0, 1.0)
+	_flame_thrust = lerpf(_flame_thrust, thrust_target, minf(1.0, delta * 6.0))
 	_flame_timer += delta
 	if _flame_timer >= 0.05:
 		_flame_timer = 0.0
-		flame.scale = FLAME_BASE_SCALE * Vector2(randf_range(0.9, 1.1), randf_range(0.7, 1.35))
-		flame.modulate = Color(1.0, 1.0, 1.0, randf_range(0.75, 1.0))
+		var stretch := 0.7 + 0.55 * _flame_thrust
+		flame.scale = FLAME_BASE_SCALE * Vector2(randf_range(0.9, 1.1), stretch * randf_range(0.9, 1.15))
+		flame.modulate = Color(1.0, 1.0, 1.0, randf_range(0.7, 0.85) + 0.15 * _flame_thrust)
 
 
 func _get_input_vector() -> Vector2:
@@ -277,6 +318,22 @@ func _on_area_entered(area: Area2D) -> void:
 	# Layer 6 (Powerup) is collected in Phase 7; ignore it here.
 	if (area.collision_layer & (2 | 8 | 16 | 64)) != 0:
 		take_hit()
+		# P0 (2026-12-08, Ben's v3 playtest: "ships collide but nothing
+		# happens"): a collision used to hurt ONLY the player — the
+		# rammed enemy flew on unharmed, so a ram read as having no
+		# effect at all. A collision is two-sided now: normal enemies
+		# and asteroids are destroyed on impact (kamikaze — the
+		# normal score / explosion / drop path runs through take_hit),
+		# and the boss takes a small dent instead of dying to a ram.
+		# Enemy bullets (layer 8) are not EnemyBase/Asteroid, so they
+		# are unaffected by this branch.
+		if area is EnemyBase:
+			if area is Boss:
+				(area as Boss).take_hit(2, global_position)
+			else:
+				(area as EnemyBase).take_hit(999, global_position)
+		elif area is Asteroid:
+			(area as Asteroid).take_hit(999, global_position)
 
 
 func _die() -> void:

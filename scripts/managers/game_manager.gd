@@ -6,8 +6,10 @@ extends Node
 ## Phase 7: banked XP / player level with live level-ups (add_xp checks
 ## the ProgressionManager curve against banked + run XP and emits
 ## level_up; Main persists the new level and pays the coin reward), run
-## kill counters for achievements, and bonus starting lives from the
-## selected ship + hull_plating upgrades.
+## kill counters for achievements.
+## Life system (2026-12-08): every run starts with exactly MAX_LIVES
+## (5). The old difficulty/upgrade-scaled starting lives are retired;
+## the extra-life power-up is the only way to regain a life (cap 5).
 ##
 ## Wave/level mapping (Phase 5 decision): wave == level. One wave is one
 ## level; GameManager.get_level() returns the current wave. The spawner
@@ -19,7 +21,7 @@ enum GraphicsQuality { LOW, MEDIUM, HIGH }
 
 const GAME_VERSION := "0.1.0-phase9"
 const GAME_NAME := "Galaxy Striker"
-const MAX_LIVES := 3
+const MAX_LIVES := 5
 
 # --- Wave-clear awards (single source of truth for Phase 7) ------------
 # Awarded once per cleared wave: score 100 * wave, coins 10 + 5 * wave,
@@ -312,17 +314,16 @@ func get_spawn_interval_multiplier() -> float:
 
 
 func get_starting_lives() -> int:
-	var base: int
-	match difficulty:
-		Difficulty.EASY:
-			base = MAX_LIVES + 1
-		Difficulty.HARD:
-			base = MAX_LIVES - 1
-		_:
-			base = MAX_LIVES
-	# Phase 7: hull_plating levels and the selected ship's hull add (or
-	# subtract, for thin-armoured ships) starting lives. At least 1.
-	return maxi(1, base + ProgressionManager.get_bonus_lives())
+	# Life system (2026-12-08, Ben's brief): every new game starts
+	# with EXACTLY MAX_LIVES (5) — no difficulty scaling, no upgrade
+	# bonus. The old rule (easy 4 / normal 3 / hard 2 + hull_plating
+	# and ship-hull bonus lives) is retired: difficulty still scales
+	# enemy HP / bullet speed / spawn rate, and the extra-life
+	# power-up is the only way to regain a life, capped at 5.
+	# ProgressionManager.get_bonus_lives() is kept for compatibility
+	# but no longer feeds starting lives (see the remaining-issue
+	# note: the hull_plating shop text still promises +lives).
+	return MAX_LIVES
 
 
 # ------------------------------------------------------ progression awards

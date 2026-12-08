@@ -105,6 +105,10 @@ func _on_area_entered(area: Area2D) -> void:
 	var main := get_tree().current_scene
 	if main != null and main.has_method("_spawn_impact"):
 		main._spawn_impact(global_position, Color(0.35, 0.9, 1.0), 30.0, 0.2)
+		# A11 (2026-12-08): collection burst — a bigger gold ring +
+		# flash on top of the cyan ring, so the pickup reads at a
+		# glance instead of only as a sound.
+		main._spawn_impact(global_position, Color(1.0, 0.85, 0.3), 55.0, 0.28)
 	deactivate()
 
 

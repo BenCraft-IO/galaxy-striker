@@ -32,6 +32,12 @@ const SPREAD_INTERVAL: float = 2.2
 const SPREAD_COUNT: int = 5
 const SPREAD_HALF_ANGLE: float = 0.35
 const SPREAD_SPEED: float = 280.0
+## A11 (2026-12-08): radial-burst telegraph — a pulsing purple
+## starburst over the boss for the last 0.5 s before the burst fires,
+## so the burst reads as an attack and not a surprise. Reuses the
+## existing starburst texture; no new art.
+const TELEGRAPH_TIME: float = 0.5
+const TELEGRAPH_TEXTURE: Texture2D = preload("res://assets/explosions/starburst_purple.png")
 
 var phase: int = 1
 
@@ -42,6 +48,9 @@ var _burst_speed: float = BURST_SPEED
 var _spread_timer: float = SPREAD_INTERVAL
 var _base_x: float = 0.0
 var _initialized: bool = false
+var _telegraph: Sprite2D = null
+var _telegraph_active: bool = false
+var _telegraph_pulse: float = 0.0
 
 
 ## Called by Main before add_child so _ready() sees the final max_hp.
@@ -92,6 +101,12 @@ func _move(delta: float) -> void:
 		global_position.x = _base_x + sin(_age * sway_freq) * sway_amp
 		global_position.y = HOVER_Y + sin(_age * 0.8) * 20.0
 		_burst_timer -= delta
+		# A11: warn for the last TELEGRAPH_TIME seconds before the
+		# radial burst fires.
+		if _burst_timer <= TELEGRAPH_TIME and _burst_timer > 0.0:
+			_start_telegraph()
+		if _telegraph_active:
+			_update_telegraph(delta)
 		if _burst_timer <= 0.0:
 			_burst_timer = _burst_interval
 			_fire_radial_burst()
@@ -103,10 +118,51 @@ func _move(delta: float) -> void:
 
 
 func _fire_radial_burst() -> void:
+	_end_telegraph()
 	for i in BURST_COUNT:
 		var angle := TAU * float(i) / float(BURST_COUNT)
 		var direction := Vector2(cos(angle), sin(angle))
 		shoot_requested.emit(global_position, direction, _burst_speed)
+
+
+## A11: telegraph lifecycle — created lazily (Boss has no _ready of
+## its own; EnemyBase._ready must keep running untouched), shown for
+## the last 0.5 s before a radial burst, hidden the moment it fires.
+func _ensure_telegraph() -> void:
+	if _telegraph != null:
+		return
+	_telegraph = Sprite2D.new()
+	_telegraph.name = "Telegraph"
+	_telegraph.texture = TELEGRAPH_TEXTURE
+	_telegraph.z_index = 1
+	_telegraph.visible = false
+	visual.add_child(_telegraph)
+
+
+func _start_telegraph() -> void:
+	if _telegraph_active:
+		return
+	_ensure_telegraph()
+	_telegraph_active = true
+	_telegraph_pulse = 0.0
+	_telegraph.visible = true
+
+
+func _update_telegraph(delta: float) -> void:
+	if _telegraph == null:
+		return
+	_telegraph_pulse += delta
+	var pulse := 0.5 + 0.5 * sin(_telegraph_pulse * 18.0)
+	var s := 2.7 + 0.5 * pulse
+	_telegraph.scale = Vector2(s, s)
+	_telegraph.modulate = Color(1.0, 1.0, 1.0, 0.3 + 0.25 * pulse)
+	_telegraph.rotation += delta * 1.5
+
+
+func _end_telegraph() -> void:
+	_telegraph_active = false
+	if _telegraph != null:
+		_telegraph.visible = false
 
 
 func _fire_aimed_spread() -> void:

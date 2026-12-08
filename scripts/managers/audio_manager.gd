@@ -32,15 +32,34 @@ var sfx_volume: float = 0.8
 
 var _music_player: AudioStreamPlayer = null
 var _current_music: AudioStream = null
+var _watchdog_timer: float = 0.0
 
 
 func _ready() -> void:
+	# P0 (2026-12-08): the audio manager must keep running even while
+	# the game tree is paused, so a dropped music stream can be healed
+	# during/after a pause or an Android backgrounding.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_ensure_bus(MUSIC_BUS)
 	_ensure_bus(SFX_BUS)
 	apply_volumes()
 	_setup_music_loop(MUSIC_MENU)
 	_setup_music_loop(MUSIC_GAME)
 	print("[AudioManager] Buses ready (Music, SFX). 9 SFX + 2 music loops loaded.")
+
+
+func _process(delta: float) -> void:
+	# Music watchdog (P0 2026-12-08): on a real phone the audio driver
+	# can drop the music stream when the app is backgrounded or loses
+	# audio focus, and nothing restarts it — the player just stays
+	# stopped. Heal a stopped track within half a second. A muted
+	# bus (volume 0) still reports playing, so this never fights a
+	# deliberate mute, and stop_music() clears _current_music, so a
+	# deliberate stop is never resurrected.
+	_watchdog_timer += delta
+	if _watchdog_timer >= 0.5:
+		_watchdog_timer = 0.0
+		ensure_music_playing()
 
 
 func _exit_tree() -> void:
@@ -108,6 +127,9 @@ func play_sfx(stream: AudioStream, volume_db: float = 0.0) -> void:
 	player.stream = stream
 	player.bus = SFX_BUS
 	player.volume_db = volume_db
+	# Never let a tree pause silence a one-shot: players keep their
+	# own processing mode regardless of the game state.
+	player.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(player)
 	player.finished.connect(player.queue_free)
 	player.play()
@@ -159,6 +181,7 @@ func play_music(stream: AudioStream) -> void:
 	if _music_player == null:
 		_music_player = AudioStreamPlayer.new()
 		_music_player.bus = MUSIC_BUS
+		_music_player.process_mode = Node.PROCESS_MODE_ALWAYS
 		add_child(_music_player)
 	if _current_music == stream and _music_player.playing:
 		return
@@ -173,6 +196,31 @@ func start_menu_music() -> void:
 
 func start_game_music() -> void:
 	play_music(MUSIC_GAME)
+
+
+## Is the selected music track actually playing right now? (Used by
+## the watchdog and by the smoke test.)
+func is_music_playing() -> bool:
+	return _music_player != null and _music_player.playing
+
+
+## Restart the currently selected track if it stopped. No-op when
+## the track is playing, when no track is selected (after a deliberate
+## stop_music), or when the player does not exist yet.
+func ensure_music_playing() -> void:
+	if _current_music == null or _music_player == null:
+		return
+	if not _music_player.playing:
+		_music_player.stream = _current_music
+		_music_player.play()
+
+
+## Test hook: simulate an audio-driver dropout — stop the music player
+## WITHOUT clearing the selected track, the way a backgrounded app
+## loses its stream. The watchdog must heal this on its own.
+func simulate_audio_dropout_for_test() -> void:
+	if _music_player != null:
+		_music_player.stop()
 
 
 func stop_music() -> void:
