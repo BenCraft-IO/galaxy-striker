@@ -10,7 +10,6 @@ class_name PlayerBullet
 ## double damage).
 
 const SPEED: float = 720.0
-const DESPAWN_TOP: float = -48.0
 
 var direction: Vector2 = Vector2.UP
 # Phase 7: damage is set by Main at launch from
@@ -56,7 +55,11 @@ func _deactivate_self() -> void:
 
 func _physics_process(delta: float) -> void:
 	global_position += direction * SPEED * delta
-	if global_position.y < DESPAWN_TOP:
+	# Bug fix 2026-12-08: despawn past the TOP of the visible world
+	# rect (the old fixed -48 assumed the screen top was y=0 — in
+	# portrait the visible top is far above that, so bolts vanished
+	# while still on screen).
+	if global_position.y < ViewportUtil.visible_world_rect(get_viewport()).position.y - 48.0:
 		deactivate()
 
 

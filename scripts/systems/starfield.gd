@@ -107,10 +107,14 @@ static func _quality_level() -> int:
 func _ready() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1337
-	var size := get_viewport_rect().size
+	# Bug fix 2026-12-08: stars/nebulae live in the VISIBLE world rect
+	# (camera-centred), not the window size in pixels — the old rect
+	# left a starless strip at the screen's left edge and placed a
+	# third of the stars off-screen on Ben's 2:1 phone.
+	var rect := ViewportUtil.visible_world_rect(get_viewport())
 	for i in star_count:
 		_stars.append({
-			"pos": Vector2(rng.randf_range(0.0, size.x), rng.randf_range(0.0, size.y)),
+			"pos": Vector2(rng.randf_range(rect.position.x, rect.end.x), rng.randf_range(rect.position.y, rect.end.y)),
 			"size": rng.randf_range(1.0, 3.0),
 			"color": PALETTE[rng.randi_range(0, PALETTE.size() - 1)],
 			"speed": rng.randf_range(0.4, 1.6),
@@ -119,7 +123,7 @@ func _ready() -> void:
 	nebula_rng.seed = 4242
 	for i in 6:
 		_nebulae.append({
-			"pos": Vector2(nebula_rng.randf_range(0.0, size.x), nebula_rng.randf_range(0.0, size.y)),
+			"pos": Vector2(nebula_rng.randf_range(rect.position.x, rect.end.x), nebula_rng.randf_range(rect.position.y, rect.end.y)),
 			"radius": nebula_rng.randf_range(120.0, 260.0),
 			"color": NEBULA_COLORS[nebula_rng.randi_range(0, NEBULA_COLORS.size() - 1)],
 			"speed": nebula_rng.randf_range(3.0, 8.0),
@@ -143,14 +147,18 @@ func _ready() -> void:
 
 
 func _layout_background() -> void:
-	var size := get_viewport_rect().size
+	# Bug fix 2026-12-08: the theme background is centred on the
+	# VISIBLE world rect (camera-centred) and scaled to cover it — the
+	# old window-pixel centre left a bare strip at the screen's left
+	# edge on wide phones.
+	var rect := ViewportUtil.visible_world_rect(get_viewport())
 	for bg in [_bg_current, _bg_next]:
 		if bg == null or bg.texture == null:
 			continue
 		var tex: Texture2D = bg.texture
-		_bg_scale = maxf(size.x / float(tex.get_width()), size.y / float(tex.get_height()))
+		_bg_scale = maxf(rect.size.x / float(tex.get_width()), rect.size.y / float(tex.get_height()))
 		bg.scale = Vector2(_bg_scale, _bg_scale)
-		bg.position = Vector2(size.x * 0.5, size.y * 0.5 + _bg_drift)
+		bg.position = Vector2(rect.get_center().x, rect.get_center().y + _bg_drift)
 
 
 func _theme_for_wave(wave: int) -> int:
@@ -187,28 +195,30 @@ func _add_decor(textures: Array[Texture2D], speed: float, scale_min_max: float, 
 	sprite.scale = Vector2(scale_min_max, scale_min_max)
 	sprite.modulate = Color(1.0, 1.0, 1.0, alpha)
 	sprite.rotation = randf() * TAU
-	var size := get_viewport_rect().size
-	sprite.position = Vector2(randf_range(0.0, size.x), randf_range(0.0, size.y))
+	var rect := ViewportUtil.visible_world_rect(get_viewport())
+	sprite.position = Vector2(randf_range(rect.position.x, rect.end.x), randf_range(rect.position.y, rect.end.y))
 	add_child(sprite)
 	_decor.append({"sprite": sprite, "speed": speed, "alpha": alpha})
 
 
 func _process(delta: float) -> void:
-	var height := get_viewport_rect().size.y
-	var width := get_viewport_rect().size.x
+	# Bug fix 2026-12-08: wrap inside the visible world rect (was the
+	# window size in pixels — stars/nebulae/decor wrapped at the wrong
+	# line on non-16:9 screens).
+	var rect := ViewportUtil.visible_world_rect(get_viewport())
 	for star in _stars:
 		var p: Vector2 = star["pos"]
 		p.y += scroll_speed * float(star["speed"]) * delta
-		if p.y > height + 4.0:
-			p.y = -4.0
-			p.x = randf_range(0.0, width)
+		if p.y > rect.end.y + 4.0:
+			p.y = rect.position.y - 4.0
+			p.x = randf_range(rect.position.x, rect.end.x)
 		star["pos"] = p
 	for nebula in _nebulae:
 		var np: Vector2 = nebula["pos"]
 		np.y += float(nebula["speed"]) * delta
-		if np.y - float(nebula["radius"]) > height:
-			np.y = -float(nebula["radius"])
-			np.x = randf_range(0.0, width)
+		if np.y - float(nebula["radius"]) > rect.end.y:
+			np.y = rect.position.y - float(nebula["radius"])
+			np.x = randf_range(rect.position.x, rect.end.x)
 		nebula["pos"] = np
 	# Theme follows the wave (autonomous — no Main wiring needed).
 	var theme := _theme_for_wave(GameManager.wave)
@@ -231,9 +241,9 @@ func _process(delta: float) -> void:
 		_bg_drift = clampf(_bg_drift, -BG_DRIFT_AMPLITUDE, BG_DRIFT_AMPLITUDE)
 		_bg_drift_dir *= -1.0
 	if _bg_current != null:
-		_bg_current.position.y = height * 0.5 + _bg_drift
+		_bg_current.position.y = rect.get_center().y + _bg_drift
 	if _bg_next != null:
-		_bg_next.position.y = height * 0.5 + _bg_drift
+		_bg_next.position.y = rect.get_center().y + _bg_drift
 	# Parallax decor (HIGH quality only — LOW/MEDIUM keep stars + bg).
 	var decor_on := _quality_level() >= 2
 	for item in _decor:
@@ -242,9 +252,9 @@ func _process(delta: float) -> void:
 		if not decor_on:
 			continue
 		sprite.position.y += float(item["speed"]) * delta
-		if sprite.position.y - 120.0 > height:
-			sprite.position.y = -120.0
-			sprite.position.x = randf_range(0.0, width)
+		if sprite.position.y - 120.0 > rect.end.y:
+			sprite.position.y = rect.position.y - 120.0
+			sprite.position.x = randf_range(rect.position.x, rect.end.x)
 			sprite.rotation = randf() * TAU
 	queue_redraw()
 

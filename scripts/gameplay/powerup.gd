@@ -89,7 +89,10 @@ func _process(delta: float) -> void:
 	sprite.position.y = sin(_age * BOB_FREQUENCY) * BOB_AMPLITUDE
 	var pulse := 1.0 + 0.06 * sin(_age * 5.0)
 	sprite.scale = Vector2(pulse, pulse)
-	if global_position.y > get_viewport_rect().size.y + 40.0:
+	# Bug fix 2026-12-08: despawn past the bottom of the VISIBLE world
+	# rect, not the window height in pixels (same wrong-space bug as
+	# the enemies — power-ups fell invisibly below the screen).
+	if global_position.y > ViewportUtil.visible_world_rect(get_viewport()).end.y + 40.0:
 		deactivate()
 
 

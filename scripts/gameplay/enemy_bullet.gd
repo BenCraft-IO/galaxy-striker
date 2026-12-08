@@ -91,8 +91,12 @@ func _process(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	global_position += direction * speed * delta
-	var size := get_viewport_rect().size
-	if global_position.x < -MARGIN or global_position.x > size.x + MARGIN or global_position.y < -MARGIN or global_position.y > size.y + MARGIN:
+	# Bug fix 2026-12-08: despawn outside the VISIBLE world rect, not
+	# the window size in pixels (same wrong-space bug as the player
+	# clamp — on Ben's 2:1 phone bullets flew ~700 px past the screen
+	# edge before despawning).
+	var rect := ViewportUtil.visible_world_rect(get_viewport()).grow(MARGIN)
+	if not rect.has_point(global_position):
 		deactivate()
 
 

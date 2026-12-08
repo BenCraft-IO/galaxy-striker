@@ -2209,3 +2209,137 @@ in this phase).
   guide, the store materials in `builds/store/`, the testing report
   (PROGRESS.md), and the honest release blockers (package ID,
   keystore, Console account, 16 KB page size).
+
+## Bug fixes (2026-12-08) — Ben's APK v2 playtest
+
+Ben playtested debug APK v2 on his phone (~2048x1024, 2:1) and reported
+three bugs: the ship flies off the screen, enemy ships never fire, and
+the nova bomb does nothing in the ship's range. All three are fixed,
+regression-checked, and built into debug APK v3. Originals of every
+changed file are in `backup-bugfix-2026-12-08/` (with `.gdignore`).
+
+### Shared root cause: the wrong viewport rectangle
+
+The game runs stretch `canvas_items` + aspect `expand` on a 1280x720
+base, and the GameCamera sits at the base centre (640, 360). So on any
+non-16:9 display the visible WORLD rect is centred on the camera, NOT
+anchored at (0, 0). Two different wrong rects were in use:
+- `get_visible_rect().size` = visible SIZE in canvas units (e.g.
+  1440x720 on a 2:1 phone) — correct size, wrong origin (0, 0).
+- `get_viewport_rect().size` = WINDOW size in pixels (e.g. 2048x1024
+  on that phone) — a different unit entirely.
+New shared helper `scripts/systems/viewport_util.gd` (ViewportUtil):
+`visible_world_rect(vp)` = camera screen-centre ± visible size / 2
+(falls back to the size-based centre when no camera is current yet).
+Every clamp / spawn / despawn in gameplay now uses it. At exactly 16:9
+the old code was accidentally right, which is why every VM check passed.
+
+### Bug 1 — player ship leaves the screen
+
+- Root cause: `player.gd _clamp_to_viewport()` clamped to
+  `[36, visible_size - 36]` as if (0, 0) were the screen's top-left.
+  On Ben's 2:1 phone the visible world x-range is [-80, 1360] while the
+  clamp allowed x up to 1404 — the 72 px ship was entirely off-screen.
+  At 20:9 it was 124 px past the edge; in portrait the bottom was
+  ~740 px off.
+- Fix: clamp against `ViewportUtil.visible_world_rect()` (camera-centred).
+  Same fix applied to the spawn positions (`_player_spawn_position`,
+  boss spawn, smoke asteroid, power-up clamp) and the spawner x-ranges
+  (enemies/asteroids used to spawn up to 80 px past the right edge,
+  where they drifted down invisibly and could never be shot), and to
+  the despawn lines (enemy / asteroid / enemy bullet / player bullet /
+  power-up all used the window-pixel rect, so objects lingered
+  invisibly past the screen edge). Starfield star/nebula/decor
+  placement, background layout and wrap use the rect too (the old
+  placement left a starless strip at the left edge on wide phones).
+- Latent bug found while fixing the despawn: an enemy that drifted off
+  the bottom was queue_free'd WITHOUT emitting `destroyed`, so the
+  spawner's `_active_enemies` kept a dead reference and the wave could
+  never clear. New `EnemyBase.escaped` signal (mirrors the asteroid's
+  existing `escaped`); the spawner erases on it. `destroyed` was not
+  reused — it awards score, explosions and drops for a kill.
+- Verified: smoke bounds checks drive the ship hard into both corners
+  and assert it stays in the rect — 1280x720 headless (corners
+  (1244, 964) / (36, -244) in rect [(0, -280), (1280, 1280)]),
+  1920x1080 Xvfb ((1244, 684) / (36, 36)), 2400x1080 Xvfb
+  ((1404, 684) / (-20, 36) in rect [(-160, 0), (1600, 720)] — the
+  -20 x is a real world coordinate left of origin, correctly inside).
+
+### Bug 2 — enemy ships never fire
+
+- Root cause (two parts): (a) only the Gunner had any firing code, and
+  the spawner makes wave 1 ALL drones and wave 2 drones/weavers —
+  neither class could shoot, so Ben's whole first wave had zero enemy
+  fire by design; gunners are only 20% of spawns from wave 3.
+  (b) `Main._on_enemy_spawned` connected `shoot_requested` /
+  `missile_requested` for Gunners ONLY, so even a firing drone's shots
+  would have been emitted into the void. (The gunner/boss paths
+  themselves worked — the old smoke test proved gunner + boss fire.)
+- Fix: Drone fires slow aimed shots once on screen (every 3.0 s,
+  260 px/s, first shot 1.2 s); Weaver fires straight-down shots
+  (every 3.2 s, 260 px/s, first shot 1.4 s). Main now connects the
+  fire signals for EVERY EnemyBase (the signals live on the base class).
+  Intervals are deliberately slow so wave 1 stays fair (~1.5 shots/s
+  at peak drone concurrency).
+- Verified: smoke spawns a drone + weaver off the ship's x-axis and
+  asserts >= 2 enemy bullets in flight 2 s later (all three
+  resolutions).
+
+### Bug 3 — nova bomb has no effect
+
+- Root cause: `_on_special_requested` only cleared enemy bullets and
+  played the flash + shockwave ring. `BOMB_SHOCKWAVE_RADIUS` (320)
+  was visuals-only — no enemy was ever damaged. The HUD BOMB button
+  wiring itself was fine (`try_special` -> `special_requested`).
+- Fix: the bomb now destroys every normal enemy and asteroid within
+  320 px of the ship through the normal `take_hit` path (score,
+  explosions, power-up drops all flow as usual) and deals 10 damage to
+  a boss caught in the blast, while still clearing enemy bullets.
+  Targets are found via the `enemies` / `asteroids` groups
+  (added in `EnemyBase._ready` / `Asteroid._ready`).
+- Verified: smoke spawns one drone inside the radius, one outside it
+  and a medium asteroid inside it, fires the bomb, and asserts the
+  in-range drone is dead, the out-of-range drone survives, and the
+  score rises by >= 150 (drone 100 + asteroid 50). Headless: +150
+  exactly. 1920x1080: +400 (the swaying fire-test weaver drifted into
+  the blast too — correct behaviour, the check is a lower bound).
+
+### Verification (bug-fix round)
+
+- Editor import exit 0, zero errors. Headless run exit 0 (the "1
+  resources still in use at exit" line is the known headless-only
+  shutdown quirk, also seen in Phase 10).
+- Smoke: **76/76 PASS, 0 FAIL** at 1280x720 (headless), 1920x1080
+  (Xvfb) and 2400x1080 (Xvfb) — baseline was 72/72; +4 new checks
+  (ship in bounds down-right, ship in bounds up-left, drone+weaver
+  fire, nova bomb in/out of range). No ERROR lines besides the known
+  ALSA line under Xvfb.
+- Screenshots (fresh, `-- --shots` under Xvfb): `screenshots-1280/`
+  and `screenshots-2400/`, 8 each — the new `05b-bomb.png` frame
+  catches the flash + shockwave fireball; `05-gameplay.png` shows
+  enemy orbs in flight (visually verified at both resolutions).
+  Note: the `-- --shots` gameplay frame saves before the bomb so the
+  enemy bullets are visible; the bomb frame is saved 0.15 s after the
+  trigger (the bomb clears bullets, so the two need separate frames).
+- Known non-bug (not fixed here): under Xvfb the HUD top bar looks
+  narrower than the screen at 2400x1080 — the Xvfb virtual display is
+  only 1280x1024, so `DisplayServer.get_display_safe_area()` returns
+  the smaller display rect and the HUD insets by the difference. On a
+  real phone the display IS the window, so the bar spans correctly.
+  Do not chase this in the VM.
+
+### Debug APK v3
+
+- Path: `builds/android/galaxy-striker-debug.apk` (v2 backed up to
+  `galaxy-striker-debug-v2.apk` + `.idsig`; v1 still present).
+- Size 61,939,431 bytes (~59.1 MB — up from v2's 52.6 MB because the
+  new screenshot sets are inside the project and import as textures).
+  SHA-256 `dda949f4baa08866ee1df41750724fb67ce6a4c7c8b6511e0e05c55420f967ae`.
+- `apksigner verify` passes (v1/v2/v3, 1 signer, debug keystore).
+  Package `com.progben.galaxystriker`, versionCode 1, versionName
+  `0.1.0-phase9`, minSdk 21, targetSdk 34. Built with preset 2
+  ("Android Debug (no Gradle)"), real HOME (export needs it for
+  templates/SDK paths). Never installed/run on a real phone by any agent.
+- The release AAB from Phase 10 (targetSdk 36) is unchanged by this
+  round; it will need a rebuild from this source before signing.
+  No GitHub push in this round (parent handles the push).

@@ -14,6 +14,13 @@ class_name EnemyBase
 ## the shoot_requested signal, routed through Main to the enemy-bullet pool.
 
 signal destroyed(enemy: EnemyBase)
+## Bug fix 2026-12-08: emitted when the enemy drifts off the bottom of
+## the screen instead of being killed. The spawner erases it from its
+## active list on this signal — the old code just queue_free'd it, so a
+## single escaped enemy kept _active_enemies non-empty forever and the
+## wave could never clear (destroyed would be wrong here: it awards
+## score, explosions and power-up drops for a kill that never happened).
+signal escaped(enemy: EnemyBase)
 signal shoot_requested(position: Vector2, direction: Vector2, speed: float)
 ## Sprite integration: missiles (the orange atlas rocket) are requested
 ## on a separate signal so Main can route them to the enemy-bullet
@@ -34,6 +41,7 @@ var _age: float = 0.0
 
 
 func _ready() -> void:
+	add_to_group("enemies")
 	hp = max_hp
 
 
@@ -51,8 +59,15 @@ func _physics_process(delta: float) -> void:
 		return
 	_age += delta
 	_move(delta)
-	if global_position.y > get_viewport_rect().size.y + 80.0:
+	# Bug fix 2026-12-08: the despawn line is the bottom of the VISIBLE
+	# world rect, not the window height in pixels (get_viewport_rect()
+	# is window pixels — on Ben's 2:1 phone that is 1024, so enemies
+	# drifted 300+ px invisibly below the screen before despawning).
+	# Escaped enemies tell the spawner via `escaped` so the wave can
+	# still clear (see the signal note above).
+	if global_position.y > ViewportUtil.visible_world_rect(get_viewport()).end.y + 80.0:
 		_dead = true
+		escaped.emit(self)
 		queue_free()
 
 

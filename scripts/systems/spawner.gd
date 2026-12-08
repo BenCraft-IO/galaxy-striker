@@ -232,13 +232,21 @@ func _spawn_enemy_of_type(type: String) -> EnemyBase:
 	enemy.max_hp = maxi(1, int(round(enemy.max_hp * hp_mult)))
 	enemy.move_speed = enemy.move_speed * speed_mult
 	_spawn_parent.add_child(enemy)
-	var size := _spawn_parent.get_viewport().get_visible_rect().size
-	enemy.global_position = Vector2(randf_range(60.0, size.x - 60.0), -60.0)
+	# Bug fix 2026-12-08: spawn x inside the VISIBLE world rect
+	# (camera-centred), not [60, visible_size - 60] — on a 2:1 phone
+	# the old range put enemies up to 80 px past the right edge, where
+	# they drifted down invisibly and could never be shot.
+	var rect := ViewportUtil.visible_world_rect(_spawn_parent.get_viewport())
+	enemy.global_position = Vector2(randf_range(rect.position.x + 60.0, rect.end.x - 60.0), -60.0)
 	_active_enemies.append(enemy)
 	_spawned_this_wave += 1
 	if _spawned_this_wave >= _wave_budget:
 		_spawns_done = true
 	enemy.destroyed.connect(_on_enemy_destroyed)
+	# Bug fix 2026-12-08: an enemy that drifts off the bottom must
+	# leave the active list (escaped signal) — the old code just
+	# freed it, so the wave could never clear afterwards.
+	enemy.escaped.connect(_on_enemy_escaped)
 	enemy_spawned.emit(enemy)
 	return enemy
 
@@ -257,8 +265,10 @@ func _spawn_asteroid() -> void:
 		return
 	var asteroid := _asteroid_scene.instantiate() as Asteroid
 	_spawn_parent.add_child(asteroid)
-	var size := _spawn_parent.get_viewport().get_visible_rect().size
-	asteroid.global_position = Vector2(randf_range(60.0, size.x - 60.0), -80.0)
+	# Bug fix 2026-12-08: same visible-world-rect spawn range as
+	# enemies (see _spawn_enemy_of_type).
+	var rect := ViewportUtil.visible_world_rect(_spawn_parent.get_viewport())
+	asteroid.global_position = Vector2(randf_range(rect.position.x + 60.0, rect.end.x - 60.0), -80.0)
 	var roll := randf()
 	var asteroid_size := Asteroid.Size.SMALL if roll < 0.4 else (Asteroid.Size.LARGE if roll > 0.8 else Asteroid.Size.MEDIUM)
 	asteroid.setup(asteroid_size)
@@ -269,6 +279,10 @@ func _spawn_asteroid() -> void:
 
 
 func _on_enemy_destroyed(enemy: EnemyBase) -> void:
+	_active_enemies.erase(enemy)
+
+
+func _on_enemy_escaped(enemy: EnemyBase) -> void:
 	_active_enemies.erase(enemy)
 
 

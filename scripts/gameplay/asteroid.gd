@@ -44,6 +44,12 @@ var _base_scale: Vector2 = Vector2.ONE
 @onready var collision_shape: CollisionShape2D = $CollisionShape2D
 
 
+func _ready() -> void:
+	# Bug fix 2026-12-08: the nova bomb finds its targets through the
+	# "asteroids" group (like enemies through "enemies").
+	add_to_group("asteroids")
+
+
 func setup(size: int, h_drift: float = NAN) -> void:
 	size_category = size
 	rock_sprite.texture = ROCK_TEXTURES.get(size, ROCK_TEXTURES[Size.MEDIUM]) as Texture2D
@@ -107,8 +113,10 @@ func _physics_process(delta: float) -> void:
 	global_position.y += _drift_speed * delta
 	global_position.x += _h_drift * delta
 	visual.rotation += _spin_speed * delta
-	var size := get_viewport_rect().size
-	if global_position.y > size.y + 80.0:
+	# Bug fix 2026-12-08: despawn at the bottom of the VISIBLE world
+	# rect, not the window height in pixels (same wrong-space bug as
+	# the enemies — asteroids lingered invisibly below the screen).
+	if global_position.y > ViewportUtil.visible_world_rect(get_viewport()).end.y + 80.0:
 		_dead = true
 		escaped.emit(self)
 		queue_free()

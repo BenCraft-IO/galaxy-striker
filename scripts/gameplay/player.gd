@@ -261,9 +261,15 @@ func _get_input_vector() -> Vector2:
 
 
 func _clamp_to_viewport() -> void:
-	var size := get_viewport().get_visible_rect().size
-	global_position.x = clampf(global_position.x, MARGIN, size.x - MARGIN)
-	global_position.y = clampf(global_position.y, MARGIN, size.y - MARGIN)
+	# Bug fix 2026-12-08 (Ben's playtest: the ship flew off the screen
+	# on his 2:1 phone): the visible WORLD rect is centred on the
+	# GameCamera, not anchored at (0, 0) — clamping against
+	# get_visible_rect().size alone let the ship reach x=1404 while
+	# the right edge of the screen is at x=1360 on a 2:1 display.
+	# ViewportUtil accounts for the camera centre at every aspect.
+	var rect := ViewportUtil.visible_world_rect(get_viewport())
+	global_position.x = clampf(global_position.x, rect.position.x + MARGIN, rect.end.x - MARGIN)
+	global_position.y = clampf(global_position.y, rect.position.y + MARGIN, rect.end.y - MARGIN)
 
 
 func _on_area_entered(area: Area2D) -> void:

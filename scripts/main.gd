@@ -132,6 +132,10 @@ var _smoke_soak_nodes0: int = 0
 var _smoke_soak_nodes_mid: int = 0
 var _smoke_soak_asteroids_mid: int = 0
 var _smoke_soak_resid_mid: int = 0
+# Bug-fix checks (2026-12-08): nova-bomb step (58 -> 59).
+var _smoke_bomb_score0: int = 0
+var _smoke_bomb_in: EnemyBase = null
+var _smoke_bomb_out: EnemyBase = null
 
 # Phase 8 performance probe (run with `-- --perf`): heavy wave + boss
 # with the real spawner, sampling fps / node counts / rendering info.
@@ -404,8 +408,11 @@ func start_game(start_wave: int = 1) -> void:
 
 
 func _player_spawn_position() -> Vector2:
-	var size := get_viewport().get_visible_rect().size
-	return Vector2(size.x * 0.5, size.y - 100.0)
+	# Bug fix 2026-12-08: spawn at the centre of the VISIBLE world
+	# rect (camera-centred), not the visible size's centre — on a 2:1
+	# phone the old position was 80 px right of the screen's centre.
+	var rect := ViewportUtil.visible_world_rect(get_viewport())
+	return Vector2(rect.get_center().x, rect.end.y - 100.0)
 
 
 # ------------------------------------------------------------ pause / flow
@@ -605,6 +612,13 @@ func _on_special_requested() -> void:
 	# Nova bomb (Phase 3 special): clears every enemy bullet on screen with
 	# a full-screen flash and a shockwave ring. Cooldown is enforced here;
 	# the HUD shows it (see special_cooldown_remaining()).
+	# Bug fix 2026-12-08 (Ben's playtest: "bomb didn't effect anything
+	# in our spaceship range"): the bomb used to ONLY clear bullets —
+	# the shockwave radius was visuals-only and no enemy ever took
+	# damage. Now it destroys every normal enemy and asteroid within
+	# BOMB_SHOCKWAVE_RADIUS of the ship (through the normal take_hit
+	# path, so score, explosions and power-up drops all flow as usual)
+	# and deals heavy damage to a boss caught in the blast.
 	if GameManager.state != GameManager.State.PLAYING:
 		return
 	if _special_cooldown > 0.0:
@@ -617,6 +631,24 @@ func _on_special_requested() -> void:
 	_run_bombs_cleared += cleared
 	_total_bombs_cleared += cleared
 	_check_achievements(_achievements.on_bombs_cleared(_total_bombs_cleared))
+	if player != null and is_instance_valid(player):
+		var origin := player.global_position
+		for node in get_tree().get_nodes_in_group("enemies"):
+			var enemy := node as EnemyBase
+			if enemy == null or not is_instance_valid(enemy):
+				continue
+			if origin.distance_to(enemy.global_position) > BOMB_SHOCKWAVE_RADIUS:
+				continue
+			if enemy is Boss:
+				(enemy as Boss).take_hit(10, enemy.global_position)
+			else:
+				enemy.take_hit(999, enemy.global_position)
+		for node in get_tree().get_nodes_in_group("asteroids"):
+			var asteroid := node as Asteroid
+			if asteroid == null or not is_instance_valid(asteroid):
+				continue
+			if origin.distance_to(asteroid.global_position) <= BOMB_SHOCKWAVE_RADIUS:
+				asteroid.take_hit(999, asteroid.global_position)
 	AudioManager.play_explosion()
 	_flash_alpha = 0.7
 	if flash_rect != null:
@@ -705,9 +737,13 @@ func _on_lives_changed(new_lives: int) -> void:
 
 func _on_enemy_spawned(enemy: EnemyBase) -> void:
 	enemy.destroyed.connect(_on_enemy_destroyed)
-	if enemy is Gunner:
-		(enemy as Gunner).shoot_requested.connect(_on_enemy_shoot_requested)
-		(enemy as Gunner).missile_requested.connect(_on_enemy_missile_requested)
+	# Bug fix 2026-12-08 (Ben's playtest: "the enemy ship didn't fire
+	# a thing"): fire signals used to be connected for Gunners ONLY,
+	# so the Drone/Weaver shots added in this fix would have been
+	# emitted into the void. Every enemy type routes through the
+	# enemy-bullet pool now (the signals live on EnemyBase).
+	enemy.shoot_requested.connect(_on_enemy_shoot_requested)
+	enemy.missile_requested.connect(_on_enemy_missile_requested)
 
 
 func _on_enemy_destroyed(enemy: EnemyBase) -> void:
@@ -761,10 +797,12 @@ func _spawn_powerup(spawn_position: Vector2) -> void:
 
 
 func _clamp_powerup_pos(spawn_position: Vector2) -> Vector2:
-	var size := get_viewport().get_visible_rect().size
+	# Bug fix 2026-12-08: clamp inside the visible world rect (was the
+	# visible size as if (0, 0) were the screen's top-left corner).
+	var rect := ViewportUtil.visible_world_rect(get_viewport())
 	return Vector2(
-		clampf(spawn_position.x, 40.0, maxf(40.0, size.x - 40.0)),
-		clampf(spawn_position.y, 40.0, maxf(40.0, size.y - 160.0))
+		clampf(spawn_position.x, rect.position.x + 40.0, maxf(rect.position.x + 40.0, rect.end.x - 40.0)),
+		clampf(spawn_position.y, rect.position.y + 40.0, maxf(rect.position.y + 40.0, rect.end.y - 160.0))
 	)
 
 
@@ -819,8 +857,10 @@ func _spawn_smoke_asteroid() -> void:
 		return
 	_asteroid = ASTEROID_SCENE.instantiate() as Asteroid
 	add_child(_asteroid)
-	var size := get_viewport().get_visible_rect().size
-	_asteroid.global_position = Vector2(size.x * 0.5, 180.0)
+	# Bug fix 2026-12-08: centre of the visible world rect (was the
+	# visible size's centre — 80 px off-centre on a 2:1 phone).
+	var rect := ViewportUtil.visible_world_rect(get_viewport())
+	_asteroid.global_position = Vector2(rect.get_center().x, rect.position.y + 180.0)
 	_asteroid.setup(Asteroid.Size.MEDIUM, 0.0)
 	_asteroid.destroyed.connect(_on_asteroid_destroyed)
 	_asteroid.escaped.connect(_on_smoke_asteroid_escaped)
@@ -858,8 +898,10 @@ func _spawn_boss() -> void:
 	var boss_index := maxi(0, (GameManager.wave - Spawner.FIRST_BOSS_WAVE) / Spawner.BOSS_WAVE_INTERVAL)
 	_boss.setup(boss_index)
 	add_child(_boss)
-	var size := get_viewport().get_visible_rect().size
-	_boss.global_position = Vector2(size.x * 0.5, -140.0)
+	# Bug fix 2026-12-08: centre x of the visible world rect (was the
+	# visible size's centre — 80 px off-centre on a 2:1 phone).
+	var rect := ViewportUtil.visible_world_rect(get_viewport())
+	_boss.global_position = Vector2(rect.get_center().x, -140.0)
 	_boss.destroyed.connect(_on_enemy_destroyed)
 	_boss.shoot_requested.connect(_on_enemy_shoot_requested)
 	_boss.missile_requested.connect(_on_enemy_missile_requested)
@@ -1161,10 +1203,21 @@ func _run_shots_mode(delta: float) -> void:
 				_shots_step = 6
 		6:
 			if _shots_timer >= 7.2:
+				# Bug-fix shots: the gameplay frame shows the new enemy
+				# fire (drone + gunner bullets in flight); the bomb is
+				# triggered right after so the next frame catches the
+				# flash + shockwave ring. The bomb clears enemy
+				# bullets, so the two need separate frames.
 				_shots_save("05-gameplay.png")
-				pause_game()
+				if player != null and is_instance_valid(player):
+					player.try_special()
 				_shots_step = 7
 		7:
+			if _shots_timer >= 7.35:
+				_shots_save("05b-bomb.png")
+				pause_game()
+				_shots_step = 8
+		8:
 			if _shots_timer >= 8.0:
 				_shots_save("06-pause.png")
 				print("[Shots] DONE — quitting")
@@ -2227,15 +2280,96 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 55
 		55:
 			if _smoke_timer >= 52.8:
-				# Quit to the menu first: auto-fire would keep
+				# Bug fix 2026-12-08 (1/3): the ship must stay inside
+				# the VISIBLE world rect at every resolution — the old
+				# clamp let it fly off the right edge on Ben's 2:1
+				# phone. Fresh run, then drive hard down-right into
+				# the corner (lives 99 so stray hits can't end it).
+				start_game()
+				GameManager.lives = 99
+				player.debug_input_vector = Vector2(1.0, 1.0)
+				_smoke_step = 56
+		56:
+			if _smoke_timer >= 54.4:
+				var rect56 := ViewportUtil.visible_world_rect(get_viewport())
+				var p56 := player.global_position
+				if p56.x <= rect56.end.x - 36.0 + 2.0 and p56.y <= rect56.end.y - 36.0 + 2.0 and p56.x >= rect56.position.x + 36.0 - 2.0 and p56.y >= rect56.position.y + 36.0 - 2.0:
+					print("[SmokeTest] PASS ship stays in bounds driving down-right (%s in %s)" % [p56, rect56])
+				else:
+					print("[SmokeTest] FAIL ship left the visible rect driving down-right (%s vs %s)" % [p56, rect56])
+				player.debug_input_vector = Vector2(-1.0, -1.0)
+				_smoke_step = 57
+		57:
+			if _smoke_timer >= 57.0:
+				var rect57 := ViewportUtil.visible_world_rect(get_viewport())
+				var p57 := player.global_position
+				if p57.x <= rect57.end.x - 36.0 + 2.0 and p57.y <= rect57.end.y - 36.0 + 2.0 and p57.x >= rect57.position.x + 36.0 - 2.0 and p57.y >= rect57.position.y + 36.0 - 2.0:
+					print("[SmokeTest] PASS ship stays in bounds driving up-left (%s in %s)" % [p57, rect57])
+				else:
+					print("[SmokeTest] FAIL ship left the visible rect driving up-left (%s vs %s)" % [p57, rect57])
+				player.debug_input_vector = Vector2.ZERO
+				player.velocity = Vector2.ZERO
+				# Bug fix 2026-12-08 (2/3): non-gunner enemies must
+				# fire. Park the ship centre-bottom, then spawn a
+				# drone and a weaver off the ship's x-axis (auto-fire
+				# bullets fly straight up from the ship, so centred
+				# spawns would be shot before they could fire). Spawn
+				# y is clamped to 60 so the fire timers start at once
+				# (they only tick once the enemy is on screen, y > 20).
+				player.global_position = Vector2(rect57.get_center().x, rect57.end.y - 100.0)
+				var _fire_y := maxf(rect57.position.y + 200.0, 60.0)
+				debug_spawn_drone(Vector2(rect57.get_center().x - 250.0, _fire_y))
+				_spawner.debug_spawn_typed("weaver").global_position = Vector2(rect57.get_center().x + 250.0, _fire_y)
+				_smoke_step = 58
+		58:
+			if _smoke_timer >= 59.0:
+				# The drone's first shot is at 1.2 s, the weaver's at
+				# 1.4 s — both bullets must still be in flight 2 s
+				# after the spawn.
+				if _enemy_bullet_pool.active_count() >= 2:
+					print("[SmokeTest] PASS drone + weaver fired (enemy bullets active %d)" % _enemy_bullet_pool.active_count())
+				else:
+					print("[SmokeTest] FAIL drone/weaver did not fire (enemy bullets active %d)" % _enemy_bullet_pool.active_count())
+				# Bug fix 2026-12-08 (3/3): the nova bomb must damage
+				# enemies in range of the ship. One drone inside the
+				# 320 px radius, one outside it, one medium asteroid
+				# inside it — all off the ship's x-axis so auto-fire
+				# can't kill them first.
+				var origin := player.global_position
+				_smoke_bomb_score0 = GameManager.score
+				_smoke_bomb_in = debug_spawn_drone(origin + Vector2(150.0, -150.0))
+				_smoke_bomb_out = debug_spawn_drone(origin + Vector2(250.0, -500.0))
+				var _bomb_ast := ASTEROID_SCENE.instantiate() as Asteroid
+				add_child(_bomb_ast)
+				_bomb_ast.global_position = origin + Vector2(-150.0, -100.0)
+				_bomb_ast.setup(Asteroid.Size.MEDIUM, 0.0)
+				player.try_special()
+				_smoke_step = 59
+		59:
+			if _smoke_timer >= 59.4:
+				var in_dead := _smoke_bomb_in == null or not is_instance_valid(_smoke_bomb_in)
+				var out_alive := _smoke_bomb_out != null and is_instance_valid(_smoke_bomb_out)
+				# In-range drone (100) + medium asteroid (50) must
+				# have scored; the fire-test drone/weaver may also
+				# have been caught, so this is a lower bound only.
+				if in_dead and out_alive and GameManager.score >= _smoke_bomb_score0 + 150:
+					print("[SmokeTest] PASS nova bomb kills in range, spares out of range (score %d, was %d)" % [GameManager.score, _smoke_bomb_score0])
+				else:
+					print("[SmokeTest] FAIL nova bomb (in-range dead %s, out-of-range alive %s, score %d vs %d + 150)" % [in_dead, out_alive, GameManager.score, _smoke_bomb_score0])
+				_smoke_bomb_in = null
+				_smoke_bomb_out = null
+				_smoke_step = 60
+		60:
+			if _smoke_timer >= 59.7:
+				# (was step 55) Quit to the menu first: auto-fire would keep
 				# spawning laser players after shutdown_audio and
 				# leave "resources still in use at exit".
 				ui_manager.request_quit_to_menu()
 				GameManager.set_difficulty(GameManager.Difficulty.NORMAL)
 				AudioManager.shutdown_audio()
-				_smoke_step = 56
-		56:
-			if _smoke_timer >= 53.1:
+				_smoke_step = 61
+		61:
+			if _smoke_timer >= 60.0:
 				# One extra beat after shutdown_audio() so the audio
 				# server drains before the engine sweeps resources.
 				print("[SmokeTest] DONE — quitting")
