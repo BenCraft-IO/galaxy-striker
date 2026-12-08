@@ -1,0 +1,43 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/drone.gd" id="1_drone"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_drone"]
+radius = 18.0
+
+[node name="Drone" type="Area2D"]
+script = ExtResource("1_drone")
+collision_layer = 2
+collision_mask = 0
+max_hp = 1
+score_value = 100
+move_speed = 110.0
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="Body" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(0, 24, 14, -6, 8, -20, -8, -20, -14, -6)
+color = Color(1, 0.25, 0.65, 1)
+
+[node name="Nose" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(0, 24, 5, 12, -5, 12)
+color = Color(1, 1, 1, 1)
+
+[node name="Core" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(0, 8, 6, -4, 0, -14, -6, -4)
+color = Color(0.35, 0.9, 1, 1)
+
+[node name="WingL" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(-14, -6, -24, 8, -12, 10)
+color = Color(0.35, 0.9, 1, 1)
+
+[node name="WingR" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(14, -6, 24, 8, 12, 10)
+color = Color(0.35, 0.9, 1, 1)
+
+[node name="Engine" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(0, -20, 5, -27, -5, -27)
+color = Color(1, 0.7, 0.25, 1)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_drone")

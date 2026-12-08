@@ -1,0 +1,37 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/player.gd" id="1_player"]
+[ext_resource type="Script" path="res://scripts/gameplay/shield_ring.gd" id="2_shield"]
+[ext_resource type="Texture2D" path="res://assets/ships/player/player_hero.png" id="3_hero"]
+[ext_resource type="Texture2D" path="res://assets/ships/player/player_anim_a.png" id="4_anima"]
+[ext_resource type="Texture2D" path="res://assets/ships/player/player_alt.png" id="5_alt"]
+[ext_resource type="Texture2D" path="res://assets/ships/player/player_anim_b.png" id="6_animb"]
+[ext_resource type="Texture2D" path="res://assets/ships/player/engine_flame.png" id="7_flame"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_player"]
+radius = 26.0
+
+[node name="Player" type="Area2D"]
+collision_layer = 1
+collision_mask = 122
+script = ExtResource("1_player")
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="ShipSprite" type="Sprite2D" parent="Visual"]
+texture = ExtResource("3_hero")
+position = Vector2(0, -8)
+scale = Vector2(0.7, 0.7)
+
+[node name="Flame" type="Sprite2D" parent="Visual"]
+texture = ExtResource("7_flame")
+position = Vector2(0, 38)
+scale = Vector2(0.55, 0.55)
+
+[node name="ShieldRing" type="Node2D" parent="Visual"]
+visible = false
+script = ExtResource("2_shield")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+position = Vector2(0, -2)
+shape = SubResource("CircleShape2D_player")

@@ -1,0 +1,18 @@
+# Godot generated / cache
+.godot/
+# Temporary files
+*.tmp
+*.log
+# OS files
+.DS_Store
+Thumbs.db
+# Android export (Phase 9) — build outputs and Gradle state, never commit.
+# android/.build_version IS committed: it records the installed template.
+# builds/store/ (Play Store + itch.io materials) IS committed; builds/android/ (APK/AAB binaries) is not.
+builds/android/
+android/build/
+android/.gradle/
+android/app/build/
+android/local.properties
+*.apk
+*.aab

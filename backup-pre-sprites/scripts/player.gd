@@ -1,0 +1,213 @@
+extends Area2D
+class_name PlayerShip
+## Player spacecraft — Phase 2.
+## Original neon polygon ship (cyan hull, magenta cockpit, violet wings,
+## amber engine flame), Area2D on collision layer 1 (Player), mask layers
+## 2/4/5/6/7 (Enemy, Enemy Bullet, Asteroid, Powerup, Boss).
+## Movement: keyboard (input actions) + the floating virtual joystick
+## (touch anywhere on the playfield; drag sets the direction, hold to
+## keep flying). Shooting is wired to the Phase 3 projectile pool
+## (shoot_requested signal); the special is the Phase 3 nova bomb
+## (special_requested signal).
+
+signal shoot_requested(muzzle_position: Vector2)
+signal special_requested
+signal player_died
+signal hit_taken(lives_left: int)
+
+const SPEED_BASE: float = 640.0
+const ACCEL: float = 3400.0
+const DECEL: float = 3800.0
+const BANK_ANGLE: float = 0.28
+const FIRE_INTERVAL_BASE: float = 0.15
+const INVULN_TIME: float = 2.0
+const SHIELD_INVULN_TIME: float = 0.8
+const SPAWN_GRACE: float = 1.0
+const MARGIN: float = 36.0
+
+var joystick: VirtualJoystick = null
+var velocity: Vector2 = Vector2.ZERO
+var debug_input_vector: Vector2 = Vector2.ZERO  # smoke-test only
+# Loadout values (Phase 7): set from ProgressionManager on every
+# reset_player, so purchases apply on the next run.
+var speed: float = SPEED_BASE
+var fire_interval: float = FIRE_INTERVAL_BASE
+var shield_charges: int = 0
+
+var _dead: bool = false
+var _invuln_timer: float = 0.0
+var _blink_accum: float = 0.0
+var _shoot_cooldown: float = 0.0
+
+@onready var visual: Node2D = $Visual
+@onready var flame: Polygon2D = $Visual/Flame
+@onready var shield_ring: ShieldRing = $Visual/ShieldRing
+
+var _flame_timer: float = 0.0
+
+
+func _ready() -> void:
+	add_to_group("player")
+	area_entered.connect(_on_area_entered)
+	shield_ring.set_shield_active(false)
+
+
+func reset_player(spawn_pos: Vector2) -> void:
+	global_position = spawn_pos
+	velocity = Vector2.ZERO
+	_dead = false
+	visible = true
+	visual.visible = true
+	visual.rotation = 0.0
+	set_deferred("monitoring", true)
+	set_physics_process(true)
+	set_process(true)
+	_invuln_timer = SPAWN_GRACE
+	_blink_accum = 0.0
+	_shoot_cooldown = 0.0
+	_apply_loadout()
+
+
+## Phase 7 loadout: ship speed (selected ship + engine_boost), fire
+## interval (fire_rate), shield charges (shield_capacity). Called on
+## every run start so purchases apply on the next run.
+func _apply_loadout() -> void:
+	speed = ProgressionManager.get_ship_speed()
+	fire_interval = ProgressionManager.get_fire_interval()
+	shield_charges = ProgressionManager.get_shield_charges()
+	set_shield(shield_charges > 0)
+
+
+func set_shield(active: bool) -> void:
+	shield_ring.set_shield_active(active)
+
+
+func take_hit() -> void:
+	if _dead or _invuln_timer > 0.0:
+		return
+	if GameManager.state != GameManager.State.PLAYING:
+		return
+	# Phase 7 shield: a charge absorbs the hit entirely — no life lost.
+	if shield_charges > 0:
+		shield_charges -= 1
+		set_shield(shield_charges > 0)
+		_invuln_timer = SHIELD_INVULN_TIME
+		_blink_accum = 0.0
+		AudioManager.play_hit()
+		print("[Player] Shield absorbed a hit (%d charges left)." % shield_charges)
+		return
+	GameManager.lose_life()
+	AudioManager.play_hit()
+	hit_taken.emit(GameManager.lives)
+	if GameManager.lives <= 0:
+		_die()
+	else:
+		_invuln_timer = INVULN_TIME
+		_blink_accum = 0.0
+
+
+func debug_clear_invulnerability() -> void:
+	_invuln_timer = 0.0
+	visual.visible = true
+
+
+func try_shoot() -> void:
+	if _dead or GameManager.state != GameManager.State.PLAYING:
+		return
+	if _shoot_cooldown > 0.0:
+		return
+	_shoot_cooldown = fire_interval
+	shoot_requested.emit(global_position + Vector2(0, -36))
+
+
+func try_special() -> void:
+	if _dead or GameManager.state != GameManager.State.PLAYING:
+		return
+	special_requested.emit()
+
+
+func _physics_process(delta: float) -> void:
+	if _dead:
+		return
+	_shoot_cooldown = maxf(0.0, _shoot_cooldown - delta)
+	if GameManager.state != GameManager.State.PLAYING:
+		# Frozen outside gameplay (menus, pause overlay, victory):
+		# ease to a stop and skip input and shooting.
+		velocity = velocity.move_toward(Vector2.ZERO, DECEL * delta)
+		global_position += velocity * delta
+		return
+	# Movement comes from keyboard / floating joystick / debug vector
+	# only. (The old position-chase touch drag was removed with the
+	# floating-joystick change: it fought the joystick for the same
+	# touch, and the joystick's held-drag direction is the scheme now.)
+	var input_vec := _get_input_vector()
+	var target_velocity := input_vec * speed
+	if input_vec.length() > 0.05:
+		velocity = velocity.move_toward(target_velocity, ACCEL * delta)
+	else:
+		velocity = velocity.move_toward(Vector2.ZERO, DECEL * delta)
+	global_position += velocity * delta
+	_clamp_to_viewport()
+	var target_rot := clampf(velocity.x / speed, -1.0, 1.0) * BANK_ANGLE
+	visual.rotation = lerpf(visual.rotation, target_rot, minf(1.0, delta * 10.0))
+	# Auto-fire (Phase 6, GameManager.auto_fire, default on): the ship
+	# shoots on its own; holding shoot works the same either way.
+	if GameManager.auto_fire or Input.is_action_pressed("shoot"):
+		try_shoot()
+	if Input.is_action_just_pressed("special"):
+		try_special()
+
+
+func _process(delta: float) -> void:
+	if _dead:
+		return
+	# Invulnerability blink.
+	if _invuln_timer > 0.0:
+		_invuln_timer -= delta
+		_blink_accum += delta
+		if _blink_accum >= 0.09:
+			_blink_accum = 0.0
+			visual.visible = not visual.visible
+		if _invuln_timer <= 0.0:
+			visual.visible = true
+	# Engine flame flicker.
+	_flame_timer += delta
+	if _flame_timer >= 0.05:
+		_flame_timer = 0.0
+		flame.scale = Vector2(randf_range(0.9, 1.1), randf_range(0.7, 1.35))
+		flame.modulate = Color(1.0, randf_range(0.75, 1.0), 0.6)
+
+
+func _get_input_vector() -> Vector2:
+	var kb := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	if kb.length() > 0.05:
+		return kb
+	if joystick != null:
+		var joy := joystick.get_output()
+		if joy.length() > 0.05:
+			return joy
+	if debug_input_vector.length() > 0.05:
+		return debug_input_vector
+	return Vector2.ZERO
+
+
+func _clamp_to_viewport() -> void:
+	var size := get_viewport().get_visible_rect().size
+	global_position.x = clampf(global_position.x, MARGIN, size.x - MARGIN)
+	global_position.y = clampf(global_position.y, MARGIN, size.y - MARGIN)
+
+
+func _on_area_entered(area: Area2D) -> void:
+	# Layers: 2 Enemy, 4 Enemy Bullet, 5 Asteroid, 7 Boss.
+	# Layer 6 (Powerup) is collected in Phase 7; ignore it here.
+	if (area.collision_layer & (2 | 8 | 16 | 64)) != 0:
+		take_hit()
+
+
+func _die() -> void:
+	_dead = true
+	set_deferred("monitoring", false)
+	set_physics_process(false)
+	visible = false
+	player_died.emit()
+	print("[Player] Ship destroyed.")

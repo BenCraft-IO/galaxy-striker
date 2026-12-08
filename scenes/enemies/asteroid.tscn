@@ -1,0 +1,22 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/asteroid.gd" id="1_asteroid"]
+[ext_resource type="Texture2D" path="res://assets/asteroids/asteroid_med.png" id="2_med"]
+[ext_resource type="Texture2D" path="res://assets/asteroids/asteroid_small.png" id="3_small"]
+[ext_resource type="Texture2D" path="res://assets/asteroids/asteroid_large.png" id="4_large"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_asteroid"]
+radius = 30.0
+
+[node name="Asteroid" type="Area2D"]
+collision_layer = 16
+collision_mask = 0
+script = ExtResource("1_asteroid")
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="RockSprite" type="Sprite2D" parent="Visual"]
+texture = ExtResource("2_med")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_asteroid")

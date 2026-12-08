@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Original icon for Galaxy Striker: neon rocket over a deep-purple starfield. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a0533"/>
+      <stop offset="1" stop-color="#0a0218"/>
+    </linearGradient>
+    <linearGradient id="ship" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#59e6ff"/>
+      <stop offset="1" stop-color="#b04dff"/>
+    </linearGradient>
+    <linearGradient id="flame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe066"/>
+      <stop offset="1" stop-color="#ff5ce1"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="24" fill="url(#bg)"/>
+  <circle cx="24" cy="26" r="2" fill="#ffffff"/>
+  <circle cx="102" cy="30" r="1.6" fill="#ff5ce1"/>
+  <circle cx="88" cy="98" r="2" fill="#59e6ff"/>
+  <circle cx="34" cy="92" r="1.4" fill="#ffffff"/>
+  <circle cx="112" cy="66" r="1.4" fill="#ffffff"/>
+  <path d="M64 16 C77 33 81 52 79 70 L72 70 L72 84 L64 93 L56 84 L56 70 L49 70 C47 52 51 33 64 16 Z" fill="url(#ship)"/>
+  <circle cx="64" cy="52" r="7" fill="#0a0218" stroke="#59e6ff" stroke-width="2"/>
+  <path d="M52 70 L43 89 L56 80 Z" fill="#ff5ce1"/>
+  <path d="M76 70 L85 89 L72 80 Z" fill="#ff5ce1"/>
+  <path d="M64 93 L57 110 L64 105 L71 110 Z" fill="url(#flame)"/>
+</svg>

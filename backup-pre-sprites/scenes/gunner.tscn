@@ -1,0 +1,55 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/gunner.gd" id="1_gunner"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_gunner"]
+radius = 26.0
+
+[node name="Gunner" type="Area2D"]
+script = ExtResource("1_gunner")
+collision_layer = 2
+collision_mask = 0
+max_hp = 2
+score_value = 250
+move_speed = 80.0
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="Hull" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(0, -26, 24, -14, 24, 14, 0, 26, -24, 14, -24, -14)
+color = Color(0.6, 0.35, 0.95, 1)
+
+[node name="PodL" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(-24, -10, -32, 0, -24, 10)
+color = Color(0.45, 0.25, 0.8, 1)
+
+[node name="PodR" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(24, -10, 32, 0, 24, 10)
+color = Color(0.45, 0.25, 0.8, 1)
+
+[node name="BarrelL" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(-9, 26, -3, 26, -3, 38, -9, 38)
+color = Color(1, 0.7, 0.25, 1)
+
+[node name="BarrelR" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(3, 26, 9, 26, 9, 38, 3, 38)
+color = Color(1, 0.7, 0.25, 1)
+
+[node name="TipL" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(-9, 38, -3, 38, -3, 42, -9, 42)
+color = Color(1, 1, 1, 1)
+
+[node name="TipR" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(3, 38, 9, 38, 9, 42, 3, 42)
+color = Color(1, 1, 1, 1)
+
+[node name="Core" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(10, 0, 7, 7, 0, 10, -7, 7, -10, 0, -7, -7, 0, -10, 7, -7)
+color = Color(1, 0.25, 0.65, 1)
+
+[node name="Eye" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(0, 4, 3, 0, 0, -4, -3, 0)
+color = Color(1, 1, 1, 1)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_gunner")

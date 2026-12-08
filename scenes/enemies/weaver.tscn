@@ -1,0 +1,24 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/weaver.gd" id="1_weaver"]
+[ext_resource type="Texture2D" path="res://assets/ships/enemies/weaver.png" id="2_weaver"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_weaver"]
+radius = 22.0
+
+[node name="Weaver" type="Area2D"]
+script = ExtResource("1_weaver")
+collision_layer = 2
+collision_mask = 0
+max_hp = 2
+score_value = 150
+move_speed = 95.0
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="ShipSprite" type="Sprite2D" parent="Visual"]
+texture = ExtResource("2_weaver")
+scale = Vector2(0.9, 0.9)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_weaver")

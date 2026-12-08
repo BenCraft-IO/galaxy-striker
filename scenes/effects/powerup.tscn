@@ -1,0 +1,19 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/powerup.gd" id="1_powerup"]
+[ext_resource type="Texture2D" path="res://assets/powerups/powerup_coin.png" id="2_coin"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_powerup"]
+radius = 20.0
+
+[node name="Powerup" type="Area2D"]
+collision_layer = 32
+collision_mask = 1
+script = ExtResource("1_powerup")
+
+[node name="Sprite" type="Sprite2D" parent="."]
+texture = ExtResource("2_coin")
+scale = Vector2(0.9, 0.9)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_powerup")

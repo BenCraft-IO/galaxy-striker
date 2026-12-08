@@ -1,0 +1,43 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/weaver.gd" id="1_weaver"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_weaver"]
+radius = 22.0
+
+[node name="Weaver" type="Area2D"]
+script = ExtResource("1_weaver")
+collision_layer = 2
+collision_mask = 0
+max_hp = 2
+score_value = 150
+move_speed = 95.0
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="Body" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(0, -16, 30, 4, 18, 16, 0, 10, -18, 16, -30, 4)
+color = Color(0.35, 0.9, 1, 1)
+
+[node name="Stripe" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(-7, -13, 7, -13, 5, 8, -5, 8)
+color = Color(1, 0.25, 0.65, 1)
+
+[node name="EyeL" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(-14, -8, -10, -2, -14, 4, -18, -2)
+color = Color(1, 0.7, 0.25, 1)
+
+[node name="EyeR" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(14, -8, 18, -2, 14, 4, 10, -2)
+color = Color(1, 0.7, 0.25, 1)
+
+[node name="TipL" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(-30, 2, -26, -2, -22, 2, -26, 6)
+color = Color(1, 1, 1, 1)
+
+[node name="TipR" type="Polygon2D" parent="Visual"]
+polygon = PackedVector2Array(30, 2, 26, -2, 22, 2, 26, 6)
+color = Color(1, 1, 1, 1)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_weaver")

@@ -1,0 +1,21 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/player_bullet.gd" id="1_bullet"]
+[ext_resource type="Texture2D" path="res://assets/projectiles/laser_cyan.png" id="2_laser"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_bullet"]
+size = Vector2(10, 44)
+
+[node name="PlayerBullet" type="Area2D"]
+collision_layer = 4
+collision_mask = 82
+visible = false
+monitoring = false
+script = ExtResource("1_bullet")
+
+[node name="Bolt" type="Sprite2D" parent="."]
+texture = ExtResource("2_laser")
+scale = Vector2(0.45, 0.45)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("RectangleShape2D_bullet")

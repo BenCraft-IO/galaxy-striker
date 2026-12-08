@@ -1,0 +1,41 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" path="res://scripts/systems/starfield.gd" id="2_star"]
+[ext_resource type="Script" path="res://scripts/ui/virtual_joystick.gd" id="3_joy"]
+[ext_resource type="Script" path="res://scripts/ui/ui_manager.gd" id="4_ui"]
+
+[node name="Main" type="Node2D"]
+process_mode = 3
+script = ExtResource("1_main")
+
+[node name="Starfield" type="Node2D" parent="."]
+script = ExtResource("2_star")
+
+[node name="GameCamera" type="Camera2D" parent="."]
+position = Vector2(640, 360)
+
+[node name="CanvasLayer" type="CanvasLayer" parent="."]
+
+[node name="VirtualJoystick" type="Control" parent="CanvasLayer"]
+# Floating joystick (Ben's control change): full-screen, draws nothing
+# while idle; the base appears wherever the player touches.
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("3_joy")
+
+[node name="FlashRect" type="ColorRect" parent="CanvasLayer"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(1, 1, 1, 1)
+
+[node name="UIManager" type="CanvasLayer" parent="."]
+script = ExtResource("4_ui")
