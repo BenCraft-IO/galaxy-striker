@@ -48,7 +48,7 @@ func _build_database() -> void:
 	var weapon: Dictionary = EnemyDatabase.get_player_weapon()
 	var dmg := int(weapon.get("damage", 1))
 	var interval := float(weapon.get("fire_interval", 0.15))
-	var intro := "Every enemy in the game, with its real stats — measured against your current weapon: %s (%d damage per shot, one shot every %.2f s).\n%s\nEvery enemy hit costs 1 life: bullets and rams alike.\nEach card's destruction guide shows the hits at no upgrade, your current laser level and maxed laser damage, plus what a nova bomb and a ram do to it." % [
+	var intro := "Every enemy in the game, with its real stats — measured against your current weapon: %s (%d damage per shot, one shot every %.2f s).\n%s\nEvery enemy hit costs 1 life: bullets and rams alike.\nEach card's destruction guide shows the hits at no upgrade, your current laser level and maxed laser damage, plus what a nova bomb and a ram do to it.\nAfter wave 10 the pattern repeats: waves 11+ reuse the toughest mix, and the bosses return in order — Classic again at wave 25, stronger every cycle." % [
 		str(weapon.get("ship_name", "?")), dmg, interval, EnemyDatabase.scaling_note(),
 	]
 	_content.add_child(UIStyle.make_label(intro, 16, UIStyle.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER, true))

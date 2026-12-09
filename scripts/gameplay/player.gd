@@ -250,6 +250,15 @@ func is_magnet_active() -> bool:
 	return _magnet_timer > 0.0
 
 
+## Timed shield (green cross, 2026-12-09, Ben's pick): invulnerable
+## for `duration` seconds — asteroids, bullets, rams and boss shots
+## all pass through harmlessly (take_hit returns early while the
+## timer runs, and a shield charge is NOT consumed). The ring shows
+## while it lasts (see _process). Re-collecting refreshes the timer.
+func grant_timed_shield(duration: float) -> void:
+	_invuln_timer = maxf(_invuln_timer, duration)
+
+
 ## WEAPON power-up (2026-12-09): +1 bullet damage for the CURRENT
 ## RUN only — the run bonus stacks on top of the shop laser_damage
 ## level, and the TOTAL (shop + run) caps at the shop system's own
@@ -411,6 +420,10 @@ func _process(delta: float) -> void:
 			visual.visible = not visual.visible
 		if _invuln_timer <= 0.0:
 			visual.visible = true
+	# Timed shield (green cross, 2026-12-09): while the timer runs
+	# the ring shows, so the player can see the shield; it drops
+	# when the timer ends unless a shield charge is held.
+	set_shield(_invuln_timer > 0.0 or shield_charges > 0)
 	# Engine flame flicker (sprite): scale around the base scale and
 	# flicker the alpha — the sprite's own blue flame colour is kept.
 	# A11: the old flicker was pure random. It now also answers the

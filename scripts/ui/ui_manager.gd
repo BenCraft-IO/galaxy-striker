@@ -46,6 +46,12 @@ var _quit_confirm: Control = null
 var _quit_yes_button: Button = null
 var _quit_no_button: Button = null
 var _quit_title_label: Label = null
+var _confirm_dialog: Control = null
+var _confirm_title_label: Label = null
+var _confirm_message_label: Label = null
+var _confirm_yes_button: Button = null
+var _confirm_no_button: Button = null
+var _confirm_action: Callable = Callable()
 ## First-launch Pilot Guide suppression for the smoke/screenshot test
 ## modes (Main sets this at boot); the guide steps test the path
 ## explicitly through maybe_show_first_launch_guide().
@@ -85,6 +91,7 @@ func _ready() -> void:
 	_add_screen("powerup_database", POWERUP_DATABASE_SCENE)
 	(_screens["splash"] as SplashScreen).splash_finished.connect(_on_splash_finished)
 	_build_quit_confirm()
+	_build_confirm_dialog()
 	show_splash()
 
 
@@ -408,3 +415,60 @@ func _build_quit_confirm() -> void:
 func _show_quit_confirm() -> void:
 	if _quit_confirm != null:
 		_quit_confirm.visible = true
+
+
+## Generic confirm dialog (2026-12-09, Ben's request): the Settings
+## reset buttons use this instead of tap-again-to-confirm, so a
+## mistaken tap can never wipe progress. Same shape as the quit
+## confirm (dim + panel + title + message + two buttons), no sprite.
+## show_confirm() sets the text and the action; YES runs the action
+## once and hides, NO just hides (and drops the action).
+func _build_confirm_dialog() -> void:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.visible = false
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.005, 0.03, 0.85)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(center)
+	var panel := UIStyle.make_panel()
+	panel.custom_minimum_size = Vector2(620, 0)
+	center.add_child(panel)
+	var box := UIStyle.make_vbox(panel, 14)
+	_confirm_title_label = UIStyle.make_label("CONFIRM?", 28, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER)
+	box.add_child(_confirm_title_label)
+	_confirm_message_label = UIStyle.make_label("", 18, UIStyle.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER, true)
+	box.add_child(_confirm_message_label)
+	var yes := UIStyle.make_button("YES", 22, UIStyle.COLOR_DANGER)
+	_confirm_yes_button = yes
+	yes.pressed.connect(func() -> void:
+		root.visible = false
+		if _confirm_action.is_valid():
+			var action := _confirm_action
+			_confirm_action = Callable()
+			action.call()
+	)
+	box.add_child(yes)
+	var no := UIStyle.make_button("CANCEL", 22, UIStyle.COLOR_GOOD)
+	_confirm_no_button = no
+	no.pressed.connect(func() -> void:
+		_confirm_action = Callable()
+		root.visible = false
+	)
+	box.add_child(no)
+	_confirm_dialog = root
+
+
+func show_confirm(title: String, message: String, confirm_text: String, action: Callable) -> void:
+	if _confirm_dialog == null:
+		return
+	_confirm_title_label.text = title
+	_confirm_message_label.text = message
+	_confirm_yes_button.text = confirm_text
+	_confirm_action = action
+	_confirm_dialog.visible = true

@@ -1130,7 +1130,7 @@ func _spawn_boss(boss_id: String = "", boss_index: int = -1) -> void:
 	# Boss escort: 2-4 drones spawned once at boss entry, around the
 	# entry point — not continuously.
 	if _spawner != null:
-		_spawner.spawn_boss_escort(boss_index, Vector2(rect.get_center().x, 120.0))
+		_spawner.spawn_boss_escort(boss_index, Vector2(rect.get_center().x, Boss.HOVER_Y))
 	print("[Main] Boss #%d (%s) spawned (wave %d, hp %d)." % [boss_index, _boss.get_boss_name(), GameManager.wave, _boss.max_hp])
 
 
@@ -2605,12 +2605,14 @@ func _run_smoke_test(delta: float) -> void:
 			if _smoke_timer >= 31.8:
 				# Phase 8: a corrupted save falls back to defaults and
 				# the game still boots. Garbage JSON first, then valid
-				# JSON with a wrong version number.
+				# JSON with a wrong version number. Defaults now
+				# include 500 starting coins (2026-12-09), so the
+				# garbage check expects 500, not 0.
 				var bad := FileAccess.open(SaveManager.SAVE_PATH, FileAccess.WRITE)
 				bad.store_string("THIS IS NOT JSON {{{ garbage")
 				bad.close()
 				var garbage_loaded := SaveManager.load_data()
-				var garbage_ok := int((garbage_loaded.get("player", {}) as Dictionary).get("coins", -1)) == 0 and int((garbage_loaded.get("player", {}) as Dictionary).get("level", -1)) == 1 and str((garbage_loaded.get("settings", {}) as Dictionary).get("difficulty", "")) == "normal"
+				var garbage_ok := int((garbage_loaded.get("player", {}) as Dictionary).get("coins", -1)) == 500 and int((garbage_loaded.get("player", {}) as Dictionary).get("level", -1)) == 1 and str((garbage_loaded.get("settings", {}) as Dictionary).get("difficulty", "")) == "normal"
 				if garbage_ok:
 					print("[SmokeTest] PASS corrupted save falls back to defaults (garbage JSON)")
 				else:
@@ -3292,19 +3294,50 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS touch tap toggles the damage-numbers check (now off)")
 				else:
 					print("[SmokeTest] FAIL touch tap did not toggle the damage-numbers check (still on)")
-				settings_screen._music_slider.value = 80.0
-				settings_screen._auto_fire_check.button_pressed = true
-				settings_screen._damage_check.button_pressed = true
-				# Reset-to-defaults through the REAL reset button
-				# (two taps: arm, then confirm).
+				# Put the settings off-default first, so Cancel can
+				# be proven to keep them.
+				settings_screen._music_slider.value = 25.0
+				GameManager.auto_fire = false
+				settings_screen._auto_fire_check.button_pressed = false
+				settings_screen._damage_check.button_pressed = false
+				# Reset-to-defaults now asks first (2026-12-09 warning
+				# dialog): one tap opens the dialog, Cancel leaves
+				# the settings alone, Confirm restores the defaults.
 				settings_screen._reset_settings_button.pressed.emit()
+				if ui_manager._confirm_dialog != null and ui_manager._confirm_dialog.visible:
+					print("[SmokeTest] PASS reset-settings dialog opens on first tap")
+				else:
+					print("[SmokeTest] FAIL reset-settings dialog did not open")
+				ui_manager._confirm_no_button.pressed.emit()
+				if (ui_manager._confirm_dialog == null or not ui_manager._confirm_dialog.visible) and is_equal_approx(AudioManager.music_volume, 0.25) and not GameManager.auto_fire:
+					print("[SmokeTest] PASS reset-settings Cancel dismisses and keeps the changed settings")
+				else:
+					print("[SmokeTest] FAIL reset-settings Cancel (dialog %s, music %.2f, auto %s)" % [str(ui_manager._confirm_dialog.visible) if ui_manager._confirm_dialog != null else "none", AudioManager.music_volume, GameManager.auto_fire])
 				settings_screen._reset_settings_button.pressed.emit()
+				ui_manager._confirm_yes_button.pressed.emit()
 				var disk68 := SaveManager.load_data()
 				var ds68: Dictionary = disk68.get("settings", {})
 				if is_equal_approx(AudioManager.music_volume, 0.8) and is_equal_approx(AudioManager.sfx_volume, 0.8) and Engine.max_fps == 60 and GameManager.graphics_quality == GameManager.GraphicsQuality.HIGH and GameManager.language == "en" and is_equal_approx(GameManager.control_sensitivity, 1.0) and not GameManager.left_handed and GameManager.auto_fire and GameManager.difficulty == GameManager.Difficulty.NORMAL and str(ds68.get("fps", "")) == "60" and str(ds68.get("quality", "")) == "high" and str(ds68.get("language", "")) == "en":
 					print("[SmokeTest] PASS real reset-settings button restores defaults live + saved")
 				else:
 					print("[SmokeTest] FAIL real reset-settings (music %.2f, sfx %.2f, fps %d, quality %s, lang %s, sens %.2f, left %s, auto %s, diff %s)" % [AudioManager.music_volume, AudioManager.sfx_volume, Engine.max_fps, GameManager.graphics_quality, GameManager.language, GameManager.control_sensitivity, GameManager.left_handed, GameManager.auto_fire, GameManager.difficulty])
+				# Reset-save dialog: Cancel must leave the save alone
+				# (the Confirm path runs the same dialog wiring as
+				# reset-settings, already verified above, and the wipe
+				# itself is SaveManager.reset_to_defaults, covered by
+				# the corrupted-save step).
+				var coins68 := int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", -1))
+				settings_screen._reset_button.pressed.emit()
+				if ui_manager._confirm_dialog != null and ui_manager._confirm_dialog.visible:
+					print("[SmokeTest] PASS reset-save dialog opens on first tap")
+				else:
+					print("[SmokeTest] FAIL reset-save dialog did not open")
+				ui_manager._confirm_no_button.pressed.emit()
+				var coins68b := int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", -1))
+				if (ui_manager._confirm_dialog == null or not ui_manager._confirm_dialog.visible) and coins68b == coins68:
+					print("[SmokeTest] PASS reset-save Cancel dismisses and keeps the save (coins %d)" % coins68)
+				else:
+					print("[SmokeTest] FAIL reset-save Cancel (dialog %s, coins %d vs %d)" % [str(ui_manager._confirm_dialog.visible) if ui_manager._confirm_dialog != null else "none", coins68b, coins68])
 				_smoke_step = 69
 		69:
 			if _smoke_timer >= 62.8:
@@ -3705,20 +3738,22 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 96
 		96:
 			if _smoke_timer >= 84.6:
-				# Scenario 7 (part 1): a real HEAL power-up dropped
-				# on the player must be collected through the real
-				# area path. (Respawn from step 95 finished ~84.2.)
-				var heal := POWERUP_SCENE.instantiate() as Powerup
-				add_child(heal)
-				heal.setup(Powerup.Type.HEAL, player.global_position)
+				# Scenario 7 (part 1): a real LIFE heart dropped on
+				# the player must be collected through the real area
+				# path. (Respawn from step 95 finished ~84.2.) The
+				# green cross is a timed shield now, not a life —
+				# the red heart is the +1 life pickup.
+				var life7 := POWERUP_SCENE.instantiate() as Powerup
+				add_child(life7)
+				life7.setup(Powerup.Type.LIFE, player.global_position)
 				_smoke_step = 97
 		97:
 			if _smoke_timer >= 85.0:
-				# Scenario 7 (part 2): the HEAL restored one life.
+				# Scenario 7 (part 2): the LIFE heart restored one life.
 				if GameManager.lives == 4:
-					print("[SmokeTest] PASS life system: HEAL power-up collected, 3 -> 4 lives")
+					print("[SmokeTest] PASS life system: LIFE heart collected, 3 -> 4 lives")
 				else:
-					print("[SmokeTest] FAIL life system HEAL collection (lives %d)" % GameManager.lives)
+					print("[SmokeTest] FAIL life system LIFE collection (lives %d)" % GameManager.lives)
 				# Scenario 8 (part 1): the cap is 7 — from 4 lives,
 				# three add_life calls reach 7 and the fourth refuses.
 				var gained1 := player.add_life()
@@ -3729,19 +3764,19 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS life system: extra life caps at 7 (three gains 4->7, fourth refused)")
 				else:
 					print("[SmokeTest] FAIL life system max cap (gains %s/%s/%s, refused %s, lives %d)" % [gained1, gained2, gained3, refused, GameManager.lives])
-				# Scenario 8 (part 2): a HEAL collected at max lives
-				# pays +100 score instead of an 8th life.
+				# Scenario 8 (part 2): a LIFE heart collected at max
+				# lives pays +100 score instead of an 8th life.
 				_smoke_life_score0 = GameManager.score
-				var heal_max := POWERUP_SCENE.instantiate() as Powerup
-				add_child(heal_max)
-				heal_max.setup(Powerup.Type.HEAL, player.global_position)
+				var life_max := POWERUP_SCENE.instantiate() as Powerup
+				add_child(life_max)
+				life_max.setup(Powerup.Type.LIFE, player.global_position)
 				_smoke_step = 98
 		98:
 			if _smoke_timer >= 85.4:
 				if GameManager.lives == 7 and GameManager.score == _smoke_life_score0 + 100:
-					print("[SmokeTest] PASS life system: HEAL at max lives pays +100 score, lives stay 7")
+					print("[SmokeTest] PASS life system: LIFE at max lives pays +100 score, lives stay 7")
 				else:
-					print("[SmokeTest] FAIL life system HEAL at max (lives %d, score %d vs %d + 100)" % [GameManager.lives, GameManager.score, _smoke_life_score0])
+					print("[SmokeTest] FAIL life system LIFE at max (lives %d, score %d vs %d + 100)" % [GameManager.lives, GameManager.score, _smoke_life_score0])
 				# Scenario 9: lose all 7 -> Game Over. Each hit is a
 				# separate encounter: finish the respawn, clear the
 				# invulnerability, then take the hit.
@@ -4250,10 +4285,14 @@ func _run_smoke_test(delta: float) -> void:
 		121:
 			if _smoke_timer >= 95.8:
 				# (d) The other power-ups, one sweep through the
-				# real area path: HEAL (lives 4 -> 5), COIN +50,
-				# GEM +100 XP, STAR +250 score, MAGNET (attraction
-				# on — no coins; the old +150-coin bonus is gone),
-				# RAPID (rapid fire on).
+				# real area path: HEAL (timed shield — invulnerable,
+				# lives stay 4; the red-heart LIFE is the +1 life
+				# one now), COIN +50, GEM +100 XP, STAR +250 score,
+				# MAGNET (attraction on — no coins; the old +150-coin
+				# bonus is gone), RAPID (rapid fire on). Clear any
+				# leftover respawn invulnerability first, so the
+				# shield check proves the HEAL granted it.
+				player.debug_clear_invulnerability()
 				_smoke_shield_coins0 = GameManager.coins
 				_smoke_shield_xp0 = GameManager.xp
 				_smoke_shield_score0 = GameManager.score
@@ -4264,10 +4303,14 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 122
 		122:
 			if _smoke_timer >= 96.2:
-				if GameManager.lives == 5 and GameManager.coins == _smoke_shield_coins0 + 50 and GameManager.xp == _smoke_shield_xp0 + 100 and GameManager.score == _smoke_shield_score0 + 250 and player.is_rapid_fire() and player.is_magnet_active():
-					print("[SmokeTest] PASS power-ups: HEAL 4->5 lives, COIN +50, GEM +100 XP, STAR +250 score, MAGNET attraction on, RAPID on")
+				if GameManager.lives == 4 and GameManager.coins == _smoke_shield_coins0 + 50 and GameManager.xp == _smoke_shield_xp0 + 100 and GameManager.score == _smoke_shield_score0 + 250 and player.is_rapid_fire() and player.is_magnet_active() and player.is_invulnerable():
+					print("[SmokeTest] PASS power-ups: HEAL timed shield on (invulnerable, lives stay 4), COIN +50, GEM +100 XP, STAR +250 score, MAGNET attraction on, RAPID on")
 				else:
-					print("[SmokeTest] FAIL power-up sweep (lives %d, coins %d vs %d+50, xp %d vs %d+100, score %d vs %d+250, rapid %s, magnet %s)" % [GameManager.lives, GameManager.coins, _smoke_shield_coins0, GameManager.xp, _smoke_shield_xp0, GameManager.score, _smoke_shield_score0, player.is_rapid_fire(), player.is_magnet_active()])
+					print("[SmokeTest] FAIL power-up sweep (lives %d, coins %d vs %d+50, xp %d vs %d+100, score %d vs %d+250, rapid %s, magnet %s, invuln %s)" % [GameManager.lives, GameManager.coins, _smoke_shield_coins0, GameManager.xp, _smoke_shield_xp0, GameManager.score, _smoke_shield_score0, player.is_rapid_fire(), player.is_magnet_active(), player.is_invulnerable()])
+				# Clear the 8 s shield so it cannot leak into the
+				# later steps (they clear invulnerability where
+				# they need to, but the shield outlasts them).
+				player.debug_clear_invulnerability()
 				GameManager.auto_fire = true
 				_smoke_step = 123
 		123:
@@ -4502,11 +4545,13 @@ func _run_smoke_test(delta: float) -> void:
 				# (the direct ones from step 128 were killed, the
 				# spawner is stopped, auto-fire is off — so any
 				# drones here came from the carrier). Bounded wait
-				# (to 107.0 s) instead of a fixed gate: the launch
-				# is ~3.8 s after the spawn, but headless frame
-				# hitches can lag physics behind the smoke timer,
-				# and a fixed 4.5 s gate failed on that race once
-				# (same pattern as the step-22 boss-fire wait).
+				# (to 109.5 s) instead of a fixed gate: the launch
+				# is ~4.3 s after the spawn (1.8 s to reach y>20
+				# from y=-60 at 45 px/s, then the 2.5 s timer), but
+				# headless frame hitches can lag physics behind the
+				# smoke timer, and a fixed 4.5 s gate failed on that
+				# race once (same pattern as the step-22 boss-fire
+				# wait).
 				var launched := 0
 				for node in get_tree().get_nodes_in_group("enemies"):
 					if node is Drone:
@@ -4520,7 +4565,7 @@ func _run_smoke_test(delta: float) -> void:
 					GameManager.auto_fire = true
 					_spawner.start()
 					_smoke_step = 130
-				elif _smoke_timer >= 107.0:
+				elif _smoke_timer >= 109.5:
 					print("[SmokeTest] FAIL carrier launch (drones %d, want 2)" % launched)
 					for node in get_tree().get_nodes_in_group("enemies"):
 						var enemy := node as EnemyBase
@@ -4654,8 +4699,9 @@ func _run_smoke_test(delta: float) -> void:
 				else:
 					print("[SmokeTest] FAIL shield real ram (lives %d, charges %d)" % [GameManager.lives, player.shield_charges])
 				# Magnet: collect one through the real path, then
-				# a COIN inside the 320 px radius must be pulled
-				# in and a COIN 500 px away must not be.
+				# a COIN 250 px away AND a COIN 500 px away must
+				# both be pulled in (whole-screen pull, 2026-12-09
+				# — the old 320 px radius left the far one alone).
 				_powerup_pool.release_all()
 				_smoke_pu_mag_coins0 = GameManager.coins
 				var mag_pu := POWERUP_SCENE.instantiate() as Powerup
@@ -4675,15 +4721,18 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 137
 		137:
 			if _smoke_timer >= 114.6:
-				# The near coin (250 px) is pulled at 420 px/s, so
-				# it is collected well inside 1 s (+50 coins). The
-				# far coin only falls (70 px/s down) — its distance
-				# must not close.
+				# Whole-screen pull: the near coin (250 px) is
+				# pulled at 420 px/s and collected well inside
+				# 1 s (+50). The far coin (500 px) is pulled too —
+				# it must have closed a long way toward the ship
+				# (or be collected already); it must NOT sit
+				# where it started.
 				var far_now := -1.0
 				if _smoke_pu_far_coin != null and is_instance_valid(_smoke_pu_far_coin):
 					far_now = _smoke_pu_far_coin.global_position.distance_to(player.global_position)
-				if GameManager.coins == _smoke_pu_mag_coins0 + 50 and player.is_magnet_active() and far_now >= _smoke_pu_mag_far0 - 5.0:
-					print("[SmokeTest] PASS magnet: near coin (250 px) pulled in and collected (+50 coins), far coin (500 px) not pulled (dist %.0f -> %.0f)" % [_smoke_pu_mag_far0, far_now])
+				var far_pulled := far_now < 0.0 or far_now <= _smoke_pu_mag_far0 - 50.0
+				if GameManager.coins >= _smoke_pu_mag_coins0 + 50 and player.is_magnet_active() and far_pulled:
+					print("[SmokeTest] PASS magnet: whole-screen pull — near coin collected (+50), far coin (500 px) pulled toward the ship (dist %.0f -> %.0f)" % [_smoke_pu_mag_far0, far_now])
 				else:
 					print("[SmokeTest] FAIL magnet (coins %d vs %d+50, active %s, far dist %.0f -> %.0f)" % [GameManager.coins, _smoke_pu_mag_coins0, player.is_magnet_active(), _smoke_pu_mag_far0, far_now])
 				if _smoke_pu_far_coin != null and is_instance_valid(_smoke_pu_far_coin):
@@ -4713,18 +4762,19 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS LIFE: at cap 7 the heart pays +100 score, lives stay 7")
 				else:
 					print("[SmokeTest] FAIL LIFE at cap (lives %d, score %d vs %d+100)" % [GameManager.lives, GameManager.score, _smoke_pu_score0])
-				# HEAL restores up to 7 too (6 -> 7).
+				# LIFE heart restores up to 7 too (6 -> 7). (The
+				# green cross is a timed shield now, not a life.)
 				GameManager.lives = 6
-				var heal7 := POWERUP_SCENE.instantiate() as Powerup
-				add_child(heal7)
-				heal7.setup(Powerup.Type.HEAL, player.global_position)
+				var life7 := POWERUP_SCENE.instantiate() as Powerup
+				add_child(life7)
+				life7.setup(Powerup.Type.LIFE, player.global_position)
 				_smoke_step = 140
 		140:
 			if _smoke_timer >= 115.8:
 				if GameManager.lives == 7:
-					print("[SmokeTest] PASS HEAL: restores a life up to the 7 cap (6 -> 7)")
+					print("[SmokeTest] PASS LIFE: heart restores a life up to the 7 cap (6 -> 7)")
 				else:
-					print("[SmokeTest] FAIL HEAL to 7 (lives %d)" % GameManager.lives)
+					print("[SmokeTest] FAIL LIFE to 7 (lives %d)" % GameManager.lives)
 				# ROCKET: a drone 200 px to the side, 300 px up.
 				# The missile launches straight up and must TURN
 				# toward it (direction.x > 0.2 within 0.5 s).
@@ -4764,7 +4814,8 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 143
 		143:
 			if _smoke_timer >= 120.1:
-				# Boss entry (~2.1 s) is done: silence its attacks,
+				# Boss entry (~3.0 s to the new y=260 hover, was
+				# ~2.1 s at y=150) is done: silence its attacks,
 				# record HP, fire the missile. The hover is checked
 				# over a window — physics can lag the smoke timer,
 				# so a single-frame gate is too tight.
@@ -4793,11 +4844,11 @@ func _run_smoke_test(delta: float) -> void:
 					add_child(rocket_boss)
 					rocket_boss.setup(Powerup.Type.ROCKET, player.global_position)
 					_smoke_step = 144
-				elif _smoke_timer >= 120.8:
+				elif _smoke_timer >= 121.6:
 					print("[SmokeTest] FAIL missile vs boss (boss never hovered)")
 					_smoke_step = 144
 		144:
-			if _smoke_timer >= 122.2:
+			if _smoke_timer >= 122.8:
 				# The missile needs ~0.9 s to reach the hovering
 				# boss (470 px away) and deal exactly 10.
 				var missiles_now := get_tree().get_nodes_in_group("homing_missiles").size()
@@ -4821,7 +4872,7 @@ func _run_smoke_test(delta: float) -> void:
 				atom_pu.setup(Powerup.Type.ATOM, player.global_position)
 				_smoke_step = 145
 		145:
-			if _smoke_timer >= 122.8:
+			if _smoke_timer >= 123.4:
 				var drones_left2 := 0
 				for node in get_tree().get_nodes_in_group("enemies"):
 					if node is Drone:
@@ -4841,7 +4892,7 @@ func _run_smoke_test(delta: float) -> void:
 				weapon_pu.setup(Powerup.Type.WEAPON, player.global_position)
 				_smoke_step = 146
 		146:
-			if _smoke_timer >= 123.2:
+			if _smoke_timer >= 123.8:
 				if player.run_weapon_bonus == 1 and player.get_run_weapon_damage() == _smoke_pu_base_dmg + 1:
 					print("[SmokeTest] PASS weapon upgrade: +1 run level, bullet damage %d -> %d" % [_smoke_pu_base_dmg, player.get_run_weapon_damage()])
 				else:
@@ -4856,7 +4907,7 @@ func _run_smoke_test(delta: float) -> void:
 				weapon_max.setup(Powerup.Type.WEAPON, player.global_position)
 				_smoke_step = 147
 		147:
-			if _smoke_timer >= 123.6:
+			if _smoke_timer >= 124.2:
 				var shop_laser2 := ProgressionManager.get_upgrade_level("laser_damage")
 				var laser_max2 := int(ProgressionManager.get_upgrade_def("laser_damage").get("max_level", -1))
 				if player.run_weapon_bonus == maxi(0, laser_max2 - shop_laser2) and GameManager.score == _smoke_pu_score0 + 250:
@@ -4868,7 +4919,7 @@ func _run_smoke_test(delta: float) -> void:
 				player.reset_player(_player_spawn_position())
 				_smoke_step = 148
 		148:
-			if _smoke_timer >= 124.0:
+			if _smoke_timer >= 124.6:
 				if player.run_weapon_bonus == 0 and player.gun_level == 1:
 					print("[SmokeTest] PASS run reset: weapon bonus 0 and gun level 1 on a fresh run")
 				else:
@@ -4880,7 +4931,7 @@ func _run_smoke_test(delta: float) -> void:
 				multi_pu.setup(Powerup.Type.MULTI, player.global_position)
 				_smoke_step = 149
 		149:
-			if _smoke_timer >= 124.4:
+			if _smoke_timer >= 125.0:
 				if player.gun_level == 2:
 					print("[SmokeTest] PASS multi-shot: pickup raises gun level 1 -> 2")
 				else:
@@ -4895,7 +4946,7 @@ func _run_smoke_test(delta: float) -> void:
 				multi_pu2.setup(Powerup.Type.MULTI, player.global_position)
 				_smoke_step = 150
 		150:
-			if _smoke_timer >= 124.8:
+			if _smoke_timer >= 125.4:
 				if player.gun_level == 3:
 					print("[SmokeTest] PASS multi-shot: pickup raises gun level 2 -> 3")
 				else:
@@ -4910,7 +4961,7 @@ func _run_smoke_test(delta: float) -> void:
 				multi_pu3.setup(Powerup.Type.MULTI, player.global_position)
 				_smoke_step = 151
 		151:
-			if _smoke_timer >= 125.2:
+			if _smoke_timer >= 125.8:
 				if player.gun_level == 4:
 					print("[SmokeTest] PASS multi-shot: pickup raises gun level 3 -> 4")
 				else:
@@ -4938,7 +4989,7 @@ func _run_smoke_test(delta: float) -> void:
 				multi_max.setup(Powerup.Type.MULTI, player.global_position)
 				_smoke_step = 152
 		152:
-			if _smoke_timer >= 125.6:
+			if _smoke_timer >= 126.2:
 				if player.gun_level == 4 and GameManager.score == _smoke_pu_score0 + 250:
 					print("[SmokeTest] PASS multi-shot: at max (4 guns) a pickup pays +250 score, no 5th gun")
 				else:
@@ -4953,7 +5004,7 @@ func _run_smoke_test(delta: float) -> void:
 				ui_manager.show_screen("powerup_database")
 				_smoke_step = 153
 		153:
-			if _smoke_timer >= 126.0:
+			if _smoke_timer >= 126.6:
 				var db := ui_manager.get_screen("powerup_database") as PowerupDatabaseScreen
 				var entries: Array = db._entries if db != null else []
 				# The texts are the ones the cards actually render:
@@ -4972,14 +5023,14 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] FAIL power-up database Back button (current %s)" % ui_manager.get_current_screen())
 				_smoke_step = 154
 		154:
-			if _smoke_timer >= 126.4:
+			if _smoke_timer >= 127.0:
 				# Ads (2026-12-09): the suite ends on the main menu
 				# (step 153 Back). Ads steps 155-163 run next, then
 				# the suite quits — the ads checks never touch the
 				# gameplay steps above.
 				_smoke_step = 155
 		155:
-			if _smoke_timer >= 126.8:
+			if _smoke_timer >= 127.4:
 				# Ads OFF by default: no rewarded, no interstitial,
 				# and the game-over screen shows no WATCH AD buttons.
 				var ads_off_ok := not AdsManager.is_ads_enabled() and not AdsManager.can_show_rewarded() and not AdsManager.can_show_interstitial() and not AdsManager.try_show_interstitial()
@@ -4999,7 +5050,7 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] FAIL ads config validation (enabled %s, cap %d, value %d, promos %d)" % [str(AdsManager.is_ads_enabled()), AdsManager.get_interstitial_daily_cap(), AdsManager.get_ad_coins_value(), AdsManager.get_promos().size()])
 				_smoke_step = 156
 		156:
-			if _smoke_timer >= 127.2:
+			if _smoke_timer >= 127.8:
 				# Test mode: remote switch ON, fake adapter, online.
 				AdsManager.apply_remote_config_dict({"ads_enabled": true, "interstitial_daily_cap": 3, "rewarded_coins": 100, "ad_coins_value": 1000, "affiliate_enabled": true, "promos": [{"title": "TEST PROMO", "image": "", "link": "https://example.com/test"}]}, false)
 				AdsManager.enable_test_mode()
@@ -5022,7 +5073,7 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_ads_coins0 = int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", 0))
 				_smoke_step = 157
 		157:
-			if _smoke_timer >= 127.6:
+			if _smoke_timer >= 128.2:
 				# Rewarded coins: granted only after completion.
 				if AdsManager.request_rewarded("coins", {"amount": AdsManager.get_rewarded_coins()}):
 					var banked := int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", 0))
@@ -5034,7 +5085,7 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] FAIL rewarded coins: request_rewarded refused")
 				_smoke_step = 158
 		158:
-			if _smoke_timer >= 128.0:
+			if _smoke_timer >= 128.6:
 				# Early close and failed load must grant NOTHING.
 				var adapter := AdsManager.get_adapter() as FakeAdAdapter
 				var before := int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", 0))
@@ -5050,7 +5101,7 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] FAIL rewarded grant guard (before %d, after close %d, after fail %d)" % [before, after_close, after_fail])
 				_smoke_step = 159
 		159:
-			if _smoke_timer >= 128.4:
+			if _smoke_timer >= 129.0:
 				# Interstitial daily cap: 3 shown, 4th blocked; the
 				# count resets when the date rolls over.
 				AdsManager.reset_daily_for_test()
@@ -5070,9 +5121,9 @@ func _run_smoke_test(delta: float) -> void:
 				AdsManager.reset_daily_for_test()
 				_smoke_step = 160
 		160:
-			if _smoke_timer >= 128.8:
+			if _smoke_timer >= 129.4:
 				# Unlock conversion: 5000 coins = 5 ads (1 ad = 1000
-				# coins of value). One ad toward NYX (8 needed) is
+				# coins of value). One ad toward ABIRA V2 (8 needed) is
 				# progress, not an unlock; 5 ads unlock VULCAN free.
 				var conv_ok := AdsManager.ads_needed_for_cost(5000) == 5 and AdsManager.ads_needed_for_cost(12000) == 12 and AdsManager.ads_needed_for_cost(800) == 1 and AdsManager.ads_needed_for_cost(0) == 0
 				AdsManager.request_rewarded("unlock", {"item_type": "ship", "item_id": "nyx", "ads_needed": 8})
@@ -5089,7 +5140,7 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] FAIL unlocks via ads (conv %s, partial %s, vulcan %s, coins %d vs %d)" % [str(conv_ok), str(partial_ok), str("vulcan" in unlocked_ships), coins_after, coins_before])
 				_smoke_step = 161
 		161:
-			if _smoke_timer >= 129.2:
+			if _smoke_timer >= 129.8:
 				# Extra life: lose level 3, watch the ad, and the
 				# level restarts FROM ITS BEGINNING with +1 life.
 				start_game(3)
@@ -5104,7 +5155,7 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] FAIL extra-life retry (over %s, state %s, wave %d, lives %d, score %d)" % [str(over_ok), str(GameManager.state), GameManager.wave, GameManager.lives, GameManager.score])
 				_smoke_step = 162
 		162:
-			if _smoke_timer >= 129.6:
+			if _smoke_timer >= 130.2:
 				# Offline: no WATCH AD buttons, no ads available,
 				# and the game stays playable (state still PLAYING
 				# from the step 161 retry).
@@ -5121,7 +5172,7 @@ func _run_smoke_test(delta: float) -> void:
 				AdsManager.reset_test_state()
 				_smoke_step = 163
 		163:
-			if _smoke_timer >= 130.0:
+			if _smoke_timer >= 130.6:
 				AudioManager.shutdown_audio()
 				print("[SmokeTest] DONE — quitting")
 				get_tree().quit()

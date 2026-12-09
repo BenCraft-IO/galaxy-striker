@@ -83,6 +83,7 @@ const STRINGS := {
 		# Pilot Guide + Enemy Database (2026-12-09, Job 2).
 		"pilot_guide": "PILOT GUIDE",
 		"enemy_database": "ENEMY DATABASE",
+		"powerup_database": "POWER-UP DATABASE",
 		"previous": "PREVIOUS",
 		"next": "NEXT",
 		"skip": "SKIP",
@@ -162,6 +163,7 @@ const STRINGS := {
 		# Pilot Guide + Enemy Database (2026-12-09, Job 2).
 		"pilot_guide": "পাইলট গাইড",
 		"enemy_database": "শত্রু ডেটাবেস",
+		"powerup_database": "পাওয়ার-আপ ডেটাবেস",
 		"previous": "আগের",
 		"next": "পরের",
 		"skip": "এড়িয়ে যান",

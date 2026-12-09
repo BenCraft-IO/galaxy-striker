@@ -4,8 +4,10 @@ extends MenuScreen
 ## Wave == level (Phase 5 mapping). Unlocked levels run 1 through
 ## best_campaign_stage + 1 (min 1, shown up to 30). Boss waves
 ## (4, 7, 10, ...) are marked BOSS in magenta; locked levels are
-## shown disabled. Picking an unlocked level starts the run at that
-## wave via Spawner.start_at_wave(n).
+## shown disabled. Locked preview (2026-12-09, Ben's request):
+## levels 2-5 always show as LOCKED when only level 1 is open, so
+## the player sees five levels to work toward; once level 5 is
+## open, just the next one shows locked, as before.
 
 const MAX_SHOWN_LEVELS := 30
 
@@ -42,6 +44,11 @@ func _build_content() -> void:
 		button.pressed.connect(func() -> void: ui.request_play(level))
 		grid.add_child(button)
 	if unlocked < MAX_SHOWN_LEVELS:
-		var locked := UIStyle.make_button("LVL %d\nLOCKED" % (unlocked + 1), 18, UIStyle.COLOR_MUTED, Vector2(104, 62))
-		locked.disabled = true
-		grid.add_child(locked)
+		# Locked preview: always show the road ahead — levels 2-5
+		# as LOCKED when only level 1 is open. Once level 5 is
+		# open, just the next one shows locked, as before.
+		var last_locked := mini(maxi(unlocked + 1, 5), MAX_SHOWN_LEVELS)
+		for level in range(unlocked + 1, last_locked + 1):
+			var locked := UIStyle.make_button("LVL %d\nLOCKED" % level, 18, UIStyle.COLOR_MUTED, Vector2(104, 62))
+			locked.disabled = true
+			grid.add_child(locked)

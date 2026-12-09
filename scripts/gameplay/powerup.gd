@@ -8,14 +8,18 @@ class_name Powerup
 ## chance: 10% drone, 12% weaver, 20% gunner, 100% boss). They drift
 ## down, bob gently, and are collected on player contact (layer 6
 ## "Powerup", mask 1 "Player"). Eleven types:
-##   HEAL   — +1 life (up to 7; +100 score at max lives)
+##   HEAL   — timed shield: invulnerable for 8 s (asteroids,
+##            bullets, rams and boss shots all harmless). The
+##            red-heart LIFE pickup is the +1 life one now.
 ##   SHIELD — +1 shield charge (max 3, absorbs one hit)
 ##   COIN   — +50 coins
 ##   GEM    — +100 XP
 ##   STAR   — +250 score
-##   MAGNET — attracts pickups within 320 px for 8 s (2026-12-09:
-##            replaces the old +150-coin bonus — the +150 was never
-##            the magnet effect Ben wanted)
+##   MAGNET — whole-screen pull for 8 s (2026-12-09, Ben's pick:
+##            every pickup on screen is pulled to the ship. The
+##            old 320 px radius left far drops untouched, which is
+##            why it looked broken; replaces the old +150-coin
+##            bonus — the +150 was never the magnet effect)
 ##   RAPID  — rapid fire for 8 s (fire interval x0.55)
 ##   LIFE   — +1 extra life (runs start at 5, cap 7; +100 score at max)
 ##   ROCKET — missile strike: one homing missile, 10 damage
@@ -66,16 +70,27 @@ const BOB_AMPLITUDE: float = 6.0
 const BOB_FREQUENCY: float = 3.0
 const RAPID_DURATION: float = 8.0
 const MAGNET_DURATION: float = 8.0
-## Magnet attraction (2026-12-09, Ben's brief): pickups within this
-## radius of the ship are pulled toward it while the magnet runs.
-## 320 px is a quarter of the ~1280 px logical playfield — wide
-## enough to matter, small enough that far drops still need chasing.
-const MAGNET_RADIUS: float = 320.0
+## Timed shield (green cross, 2026-12-09, Ben's pick): invulnerable
+## for this long. 8 s matches the magnet and rapid-fire durations
+## and sits inside Ben's "five to ten seconds".
+const SHIELD_DURATION: float = 8.0
+## Magnet attraction: pickups within this radius of the ship are
+## pulled toward it while the magnet runs. Whole-screen pull
+## (2026-12-09, Ben's pick): 2000 px covers any phone's diagonal,
+## so every pickup on screen is pulled. The old 320 px radius left
+## drops more than 320 px away untouched — pickups fall straight
+## down, so a far drop never entered the radius and the magnet
+## looked broken.
+const MAGNET_RADIUS: float = 2000.0
 const MAGNET_PULL_SPEED: float = 420.0
 const COIN_VALUE: int = 50
 const GEM_XP: int = 100
 const STAR_SCORE: int = 250
 const FULL_LIFE_SCORE: int = 100
+## HEAL '+' pickup size (2026-12-09, Ben's call): the 96 px icon
+## rendered nearly double a drone (~50 px). At 0.5 it is 48 px —
+## just under a drone, still easy to see and collect.
+const HEAL_SCALE: float = 0.5
 ## WEAPON at the cap: the pickup converts to score (same value as a
 ## STAR — a visible reward, not a silent nothing).
 const WEAPON_MAX_SCORE: int = 250
@@ -84,6 +99,7 @@ const MULTI_MAX_SCORE: int = 250
 
 var type: int = Type.COIN
 var _age: float = 0.0
+var _base_scale: float = 1.0
 var _spawn_y: float = 0.0
 var _pool: ObjectPool = null
 var _weapon_variant_timer: float = 0.0
@@ -123,6 +139,7 @@ func deactivate() -> void:
 
 func setup(powerup_type: int, spawn_position: Vector2) -> void:
 	type = powerup_type
+	_base_scale = HEAL_SCALE if powerup_type == Type.HEAL else 1.0
 	_age = 0.0
 	_weapon_variant_timer = 0.0
 	global_position = spawn_position
@@ -169,7 +186,7 @@ func _process(delta: float) -> void:
 	# Gentle bob around the falling path + a slow pulse.
 	sprite.position.y = sin(_age * BOB_FREQUENCY) * BOB_AMPLITUDE
 	var pulse := 1.0 + 0.06 * sin(_age * 5.0)
-	sprite.scale = Vector2(pulse, pulse)
+	sprite.scale = Vector2(pulse * _base_scale, pulse * _base_scale)
 	# WEAPON tier refresh: the player may level up between the drop
 	# and the collection — re-read the tier twice a second so the
 	# arrow colour still shows the level the pickup will grant.
@@ -204,8 +221,11 @@ func _on_area_entered(area: Area2D) -> void:
 func _apply_effect(player: PlayerShip) -> void:
 	match type:
 		Type.HEAL:
-			if not player.add_life():
-				GameManager.add_score(FULL_LIFE_SCORE)
+			# Timed shield (2026-12-09, Ben's pick): the green cross
+			# no longer gives a life — the red-heart LIFE pickup is
+			# the extra-life one now. This one makes the ship
+			# invulnerable for SHIELD_DURATION seconds.
+			player.grant_timed_shield(SHIELD_DURATION)
 		Type.SHIELD:
 			player.add_shield_charge()
 		Type.COIN:
@@ -219,8 +239,9 @@ func _apply_effect(player: PlayerShip) -> void:
 		Type.RAPID:
 			player.grant_rapid_fire(RAPID_DURATION)
 		Type.LIFE:
-			# Same at-max rule as HEAL: an extra life up to the cap
-			# (7); at the cap it pays +100 score instead.
+			# An extra life up to the cap (7); at the cap it pays
+			# +100 score instead. LIFE is the only +1 life pickup
+			# now — the green cross gives a timed shield instead.
 			if not player.add_life():
 				GameManager.add_score(FULL_LIFE_SCORE)
 		Type.ROCKET:
@@ -267,8 +288,8 @@ static func get_database_entries() -> Array[Dictionary]:
 		{
 			"id": "heal", "name": "GREEN CROSS",
 			"icon": TEXTURES[Type.HEAL],
-			"effect": "+1 life (up to %d)" % GameManager.MAX_LIVES,
-			"detail": "Restores 1 life, up to %d total. Collected at %d lives it pays +%d score instead." % [GameManager.MAX_LIVES, GameManager.MAX_LIVES, FULL_LIFE_SCORE],
+			"effect": "Shield: invulnerable for %d s" % int(SHIELD_DURATION),
+			"detail": "For %d s nothing can hurt you — asteroids, bullets, rams and boss shots all pass through harmlessly, and the shield ring shows while it lasts. The red-heart LIFE pickup is the extra-life one now." % int(SHIELD_DURATION),
 		},
 		{
 			"id": "shield", "name": "BLUE SHIELD",
@@ -286,7 +307,7 @@ static func get_database_entries() -> Array[Dictionary]:
 			"id": "magnet", "name": "MAGNET",
 			"icon": TEXTURES[Type.MAGNET],
 			"effect": "Attracts pickups for %d s" % int(MAGNET_DURATION),
-			"detail": "For %d s, every pickup within %.0f px of your ship is pulled toward you and collected on contact. (The old +150-coin bonus is gone — that was never the magnet effect.)" % [int(MAGNET_DURATION), MAGNET_RADIUS],
+			"detail": "For %d s, every pickup on the screen is pulled toward you and collected on contact. (The old +150-coin bonus is gone — that was never the magnet effect.)" % int(MAGNET_DURATION),
 		},
 		{
 			"id": "rapid", "name": "LIGHTNING BOLT",

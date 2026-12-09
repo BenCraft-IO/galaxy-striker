@@ -9,7 +9,9 @@ class_name Boss
 ## (wave 25 = Classic again, tougher).
 ##
 ## HP = (def.base_hp + 20 x cycle) x difficulty multiplier, where
-## cycle = boss_index / 7. Enters from the top, hovers at y=150.
+## cycle = boss_index / 7. Enters from the top, hovers at y=260
+## (below the 132 px HUD top bar — the old y=150 hid the boss
+## behind the HUD, 2026-12-09 fix from Ben's screenshot).
 ## Phases are health-threshold triggered (def phases list, thresholds
 ## as fractions of max HP) with a visual transition (tint + banner /
 ## phase label + telegraph) and an attack change — never just a
@@ -32,7 +34,7 @@ signal hp_changed(hp: int, max_hp: int)
 signal phase_changed(new_phase: int)
 
 const ENTER_SPEED: float = 120.0
-const HOVER_Y: float = 150.0
+const HOVER_Y: float = 260.0
 ## Classic defaults — also the EnemyConfig fallback def values, so
 ## the old boss still plays if data/enemies.json is missing.
 const BURST_INTERVAL: float = 2.6

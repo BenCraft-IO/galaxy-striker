@@ -34,7 +34,15 @@ func default_data() -> Dictionary:
 		"player": {
 			"xp": 0,
 			"level": 1,
-			"coins": 0,
+			# New players start with 500 coins (2026-12-09, Ben's
+			# call — he asked 500 vs 1000 vs 2250, Ruhi picked 500):
+			# buys 2-3 early upgrades (engine_boost 150, fire_rate
+			# 180, hull_plating 200) so a new player can try the
+			# shop right away; cannot buy a ship (cheapest is
+			# Vulcan at 5000); and does not trip the 'millionaire'
+			# achievement (coins >= 1000) on first launch. Fresh
+			# saves only — existing saves keep their own coins.
+			"coins": 500,
 			"unlocked_ships": ["aurora"],
 			"selected_ship": "aurora",
 			"weapon_levels": {},

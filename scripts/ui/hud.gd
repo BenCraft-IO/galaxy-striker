@@ -405,9 +405,9 @@ func _apply_safe_area() -> void:
 	_top_bar.offset_bottom = top + 126.0
 	_banner_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_banner_panel.offset_left = safe.position.x + 16.0
-	_banner_panel.offset_top = top + 150.0
+	_banner_panel.offset_top = top + 170.0
 	_banner_panel.offset_right = -right_margin - 16.0
-	_banner_panel.offset_bottom = top + 210.0
+	_banner_panel.offset_bottom = top + 230.0
 	_layout_touch_buttons()
 
 
@@ -447,6 +447,11 @@ func _build_top_bar() -> void:
 	_top_bg = PanelContainer.new()
 	_top_bg.add_theme_stylebox_override("panel", UIStyle.panel_style(Color(0.03, 0.01, 0.09, 0.55), Color(0.85, 0.45, 1.0, 0.25), 1, 10))
 	_top_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Floating HUD (2026-12-09, Ben's call): the dark panel behind the
+	# scoreboard is gone — score/coins/XP/guns/lives float on the
+	# background. The node stays (safe-area layout positions it) but
+	# hidden; the boss bar keeps its own track and floats too.
+	_top_bg.visible = false
 	add_child(_top_bg)
 
 	var top := HBoxContainer.new()
@@ -509,6 +514,36 @@ func _build_top_bar() -> void:
 	_lives_display.custom_minimum_size = Vector2(152, 24)
 	_lives_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left.add_child(_lives_display)
+	# Boss bar (2026-12-09, Ben's call): compact and on the LEFT,
+	# under the lives — not a full-width bar across the screen.
+	_boss_box = VBoxContainer.new()
+	_boss_box.add_theme_constant_override("separation", 2)
+	_boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_box.visible = false
+	left.add_child(_boss_box)
+	_boss_title_label = UIStyle.make_label("CAPITAL SHIP", 14, UIStyle.COLOR_MAGENTA, HORIZONTAL_ALIGNMENT_LEFT)
+	_boss_title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_boss_box.add_child(_boss_title_label)
+	_boss_bar = ProgressBar.new()
+	_boss_bar.min_value = 0.0
+	_boss_bar.max_value = 60.0
+	_boss_bar.value = 60.0
+	_boss_bar.show_percentage = false
+	_boss_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_boss_bar.custom_minimum_size = Vector2(300, 12)
+	_boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var boss_bg := StyleBoxFlat.new()
+	boss_bg.bg_color = Color(0.05, 0.02, 0.12, 0.9)
+	boss_bg.set_corner_radius_all(4)
+	var boss_fill := StyleBoxFlat.new()
+	boss_fill.bg_color = UIStyle.COLOR_MAGENTA
+	boss_fill.set_corner_radius_all(4)
+	_boss_bar.add_theme_stylebox_override("background", boss_bg)
+	_boss_bar.add_theme_stylebox_override("fill", boss_fill)
+	_boss_box.add_child(_boss_bar)
+	_boss_phase_label = UIStyle.make_label("PHASE 1", 12, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_LEFT)
+	_boss_phase_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_boss_box.add_child(_boss_phase_label)
 
 	var center := VBoxContainer.new()
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -518,34 +553,8 @@ func _build_top_bar() -> void:
 	_wave_label = UIStyle.make_label("WAVE  1", 26, UIStyle.COLOR_VIOLET, HORIZONTAL_ALIGNMENT_CENTER)
 	_wave_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	center.add_child(_wave_label)
-	_boss_box = VBoxContainer.new()
-	_boss_box.add_theme_constant_override("separation", 2)
-	_boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_boss_box.visible = false
-	center.add_child(_boss_box)
-	_boss_title_label = UIStyle.make_label("CAPITAL SHIP", 16, UIStyle.COLOR_MAGENTA, HORIZONTAL_ALIGNMENT_CENTER)
-	_boss_box.add_child(_boss_title_label)
-	_boss_bar = ProgressBar.new()
-	_boss_bar.min_value = 0.0
-	_boss_bar.max_value = 60.0
-	_boss_bar.value = 60.0
-	_boss_bar.show_percentage = false
-	# Phase 8: fill the centre column instead of a fixed 420 px — on a
-	# 720 px wide phone the old fixed width overflowed the top bar.
-	_boss_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_boss_bar.custom_minimum_size = Vector2(200, 18)
-	_boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.05, 0.02, 0.12, 0.9)
-	bg.set_corner_radius_all(4)
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = UIStyle.COLOR_MAGENTA
-	fill.set_corner_radius_all(4)
-	_boss_bar.add_theme_stylebox_override("background", bg)
-	_boss_bar.add_theme_stylebox_override("fill", fill)
-	_boss_box.add_child(_boss_bar)
-	_boss_phase_label = UIStyle.make_label("PHASE 1", 14, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER)
-	_boss_box.add_child(_boss_phase_label)
+	# Boss bar lives in the LEFT column now (compact, left side) —
+	# the centre column is just the wave label.
 
 	_pause_button = UIStyle.make_button("II", 22, UIStyle.COLOR_VIOLET, Vector2(64, 56))
 	# Phase 8: keep the button its designed 64x56, centred in the bar,
@@ -554,6 +563,12 @@ func _build_top_bar() -> void:
 	_pause_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_pause_button.pressed.connect(func() -> void: pause_requested.emit())
 	top.add_child(_pause_button)
+	# Floating HUD: no panel behind the top bar, so the labels get a
+	# soft drop shadow to stay readable over the bright nebula.
+	for label in [_score_label, _coins_label, _xp_label, _shield_label, _gun_label, _wave_label, _boss_title_label, _boss_phase_label]:
+		label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+		label.add_theme_constant_override("shadow_offset_x", 2)
+		label.add_theme_constant_override("shadow_offset_y", 2)
 
 
 func _build_banner() -> void:
@@ -563,9 +578,9 @@ func _build_banner() -> void:
 	# off each side on a 720 px wide phone screen.
 	_banner_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_banner_panel.offset_left = 16.0
-	_banner_panel.offset_top = 150.0
+	_banner_panel.offset_top = 170.0
 	_banner_panel.offset_right = -16.0
-	_banner_panel.offset_bottom = 210.0
+	_banner_panel.offset_bottom = 230.0
 	_banner_panel.visible = false
 	_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_banner_panel)

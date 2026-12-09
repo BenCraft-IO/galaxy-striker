@@ -37,8 +37,6 @@ var _sensitivity_label: Label
 var _language_button: OptionButton
 var _reset_settings_button: Button
 var _reset_button: Button
-var _reset_armed: bool = false
-var _reset_settings_armed: bool = false
 
 var _difficulty_label: Label
 var _quality_label: Label
@@ -237,8 +235,6 @@ func _sync_controls() -> void:
 	_handedness_button.selected = 1 if GameManager.left_handed else 0
 	_sensitivity_slider.value = GameManager.control_sensitivity
 	_language_button.selected = 1 if GameManager.language == "bn" else 0
-	_reset_armed = false
-	_reset_settings_armed = false
 	_reset_button.text = Localization.translate("reset_save", GameManager.language)
 	_reset_settings_button.text = Localization.translate("reset_settings", GameManager.language)
 	_update_sensitivity_label()
@@ -429,12 +425,10 @@ func set_sfx_volume_percent(value: float) -> void:
 
 
 func _on_reset_settings_pressed() -> void:
-	if not _reset_settings_armed:
-		_reset_settings_armed = true
-		_reset_settings_button.text = Localization.translate("tap_again_confirm", GameManager.language)
-		return
-	_reset_settings_armed = false
-	_apply_settings_defaults()
+	# Warning dialog (2026-12-09, Ben's request): a mistaken tap
+	# must never reset anything — the dialog says what it does
+	# (settings only, progress kept) and Confirm runs it once.
+	ui.show_confirm("RESET SETTINGS?", "This restores sound, controls and display to their defaults.\nYour progress — coins, levels, ships and upgrades — is kept.", "YES, RESET SETTINGS", _apply_settings_defaults)
 
 
 ## Restore every setting to the SaveManager defaults, persist, apply
@@ -458,11 +452,14 @@ func _apply_settings_defaults() -> void:
 
 
 func _on_reset_pressed() -> void:
-	if not _reset_armed:
-		_reset_armed = true
-		_reset_button.text = Localization.translate("tap_again_confirm", GameManager.language)
-		return
-	_reset_armed = false
+	# Warning dialog (2026-12-09, Ben's request): wiping the save
+	# is permanent, so it needs an explicit warning first — not
+	# just a second tap on the same button.
+	ui.show_confirm("RESET SAVE DATA?", "This erases EVERYTHING — coins, levels, ships, upgrades and achievements — and starts the game fresh.\nThis cannot be undone.", "YES, ERASE EVERYTHING", _do_reset_save)
+
+
+## The actual save wipe, run once from the confirm dialog.
+func _do_reset_save() -> void:
 	_reset_button.text = Localization.translate("reset_save", GameManager.language)
 	SaveManager.reset_to_defaults()
 	ui.reload_save_data()
