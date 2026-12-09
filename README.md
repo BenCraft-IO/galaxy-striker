@@ -1,113 +1,55 @@
 # Galaxy Striker
 
-A neon sci-fi 2D arcade space shooter for Android, built with **Godot 4.3** and GDScript.
-Offline-first, landscape, mobile-friendly — made to be published on the Google Play Store.
+A neon sci-fi 2D arcade space shooter for Android, built with **Godot 4.3** and GDScript. The project is designed for landscape play and remains playable offline.
 
-**Status: Phase 8 of 10 complete** — Android optimization and testing:
-ImpactEffect pooling, lifecycle pause, graphics quality toggle, 51-check
-smoke test, Android toolchain installed (JDK 17, SDK, export templates).
-See `PROGRESS.md` for the phase log and what comes next.
-
-## Art direction
-
-Premium neon sci-fi, inspired by the reference style Ben picked: deep purple
-space, magenta/cyan glow, giant multi-part bosses, dense asteroid fields,
-purple nebulae, detailed ships, and a hangar with weapon mounts and ship stats.
-**All assets are original** — nothing copied from other games.
-
-Palette: deep purple `#060214` background, violet `#d973ff`, magenta `#ff5ce1`,
-cyan `#59e6ff`, warm amber `#ffb347` for accents.
+**Project status:** active development. The current source includes the six-ship roster, wave-based combat and bosses, player upgrades, power-ups, save/progression systems, menu screens, guides and databases, audio, and an optional ads module. The v8 Android build has **not** yet been verified or produced from this repository branch.
 
 ## Requirements
 
-- **Godot 4.3 stable** (verified: `4.3.stable.official.77dcf97d8`)
-- Android export toolchain (Phase 8, installed on the dev machine):
-  JDK 17+, Android SDK (`~/Android/sdk`, API 34 + build-tools 34.0.0)
-  and Godot 4.3 export templates. Phase 9 builds the APK.
+- Godot **4.3 stable** with matching export templates.
+- For Android export: a compatible JDK, Android SDK/platform-tools/build-tools, and the Godot Android export templates.
+- The Android Debug preset uses a local debug keystore. The Android Release preset is currently configured for an **unsigned AAB**.
 
-## How to open and run
+## Run the game
 
-1. Open Godot 4.3 → **Import** → pick this folder (`project.godot`).
-2. Press **F5** (or the Play button). Press **Enter** or tap to start;
-   the player ship spawns and flies over the neon starfield — shoot the
-   drifting asteroids and the Drones, Weavers and Gunners streaming in
-   from the top. Waves are now discrete levels: each wave spawns a fixed
-   squad, then a 4 s breather follows the wave-clear bonus (score, coins
-   and XP). A multi-phase capital-ship boss arrives at wave 4 and again
-   every 3rd wave after that (7, 10, 13, ...), getting tougher each time.
-   Clear bullets with the E bomb.
-3. Or from the command line:
-   `godot --path .` (editor) or `godot --headless --path . --quit-after 60` (smoke test)
-4. Headless gameplay smoke test (spawns the ship, moves it, fires a burst,
-   checks a bullet travels and an enemy bullet hits, destroys the target
-   asteroid, kills a Drone, checks a Gunner fires, checks enemy contact
-   costs a life, checks the boss spawns and takes a hit, restarts and
-   checks the spawner runs, takes 3 hits, checks game over, then checks
-   the wave/level mapping, the wave-clear bonus and banner, the breather
-   into wave 2, the difficulty multipliers (including HP at spawn), and
-   the boss phase-2 change and firing, quits):
-   `godot --headless --path . -- --smoke`
+1. Open Godot 4.3 and import this folder by selecting `project.godot`.
+2. Run the project with **F6/F5** or the Play button.
+3. Run the headless smoke suite with:
 
-## Controls (Phase 2 input map)
+   ```bash
+   godot --headless --path . -- --smoke
+   ```
 
-| Action | Keys | Touch |
+The smoke suite exercises gameplay systems and UI flows. A successful source-level or headless run does not replace testing on a real Android device.
+
+## Controls
+
+| Action | Keyboard / mouse | Touch |
 |---|---|---|
-| Move | WASD / Arrow keys | Drag anywhere (ship follows above your finger) or the virtual joystick (bottom-left) |
-| Shoot | Space / Left mouse button | Hold to fire (pooled neon bolts, 0.15 s fire rate) |
-| Special ability | E / Shift | Nova bomb — clears all enemy bullets, 8 s cooldown |
-| Pause | P / Esc | — |
-| Restart (after game over) | Enter / R | Tap |
-
-The virtual joystick appears automatically on touchscreen devices.
+| Move | WASD / Arrow keys | Floating virtual joystick |
+| Shoot | Space / left mouse button | On-screen shoot control / auto-fire setting |
+| Special ability | E / Shift | On-screen special button |
+| Pause | P / Esc | On-screen pause control |
 
 ## Project structure
 
-```
-res://
-  assets/        ships, enemies, backgrounds, effects, audio, ui, fonts
-  scenes/        main, player, enemies, bosses, projectiles, levels, ui
-  scripts/
-    managers/    GameManager, SaveManager, AudioManager (autoloads)
-    gameplay/    player, enemies, bosses, projectiles (Phase 2+)
-    systems/     starfield, pools, effects (Phase 2+)
-    ui/          menus, HUD (Phase 6)
-  resources/     ships, weapons, enemies (data resources, Phase 2+)
-  data/          game data files
-  shaders/       glow / nebula shaders (Phase 6)
-  addons/        Godot addons (if any)
-  android/       export + release materials (Phase 9)
-```
+- `assets/` — ships, enemies, effects, UI, audio and fonts.
+- `scenes/` — main scene, player, enemies, projectiles and UI scenes.
+- `scripts/managers/` — game, save, progression and audio managers.
+- `scripts/gameplay/` — player, weapons, enemies and effects.
+- `scripts/systems/` — starfield, object pools and optional ads integration.
+- `scripts/ui/` — menus, HUD, guides and databases.
+- `data/` — game definitions and configuration.
+- `android/` — Android export and release guidance.
 
-## Autoloads
+## Android build and release cautions
 
-- `GameManager` — game state (MENU / PLAYING / PAUSED / GAME_OVER), score,
-  coins, XP, wave (= level), difficulty (Easy/Normal/Hard), wave-clear and
-  boss-defeat awards, signals.
-- `SaveManager` — local save at `user://save_data.json`, validated; corrupt saves fall back to defaults.
-- `AudioManager` — Music/SFX buses, volume controls, 9 synthesized SFX + 2 looping music tracks (all original, generated by `tools/generate_audio.py`).
+- The package ID `com.progben.galaxystriker` is still marked as a **placeholder** in `export_presets.cfg`. Confirm the permanent application ID before publishing.
+- Never commit a release keystore or signing passwords. Create and back up the release key privately; see `android/KEYSTORE_GUIDE.md`.
+- The Release preset currently produces an unsigned AAB until the owner configures their own signing key.
+- The current Godot 4.3 Android native library has a documented **16 KB page-size compatibility concern** for modern Play requirements. Do not treat a successful APK export as proof of Play Store readiness; verify this separately before publishing.
+- Ads are disabled by default. The AdMob plugin is not bundled in this repository; the game must remain fully playable without it.
 
-## Collision layers (planned, Phase 2)
+## Credits
 
-1 Player · 2 Enemy · 3 Player Bullet · 4 Enemy Bullet · 5 Asteroid · 6 Powerup · 7 Boss
-
-## Android / Play Store — placeholder
-
-- **Package ID (PLACEHOLDER):** `com.progben.galaxystriker`
-  Change this to the final ID before release (Phase 9, `export_presets.cfg`).
-- **No keystore exists yet.** Ben creates his own release keystore in Phase 9;
-  never commit signing credentials to this repo.
-- This project makes **no Play Store compliance claims** — requirements are
-  checked against current Google Play policy in Phase 9/10.
-
-## Development phases
-
-1. ✅ Project architecture and Godot setup
-2. ✅ Player spacecraft and movement
-3. ✅ Shooting and projectile systems
-4. ✅ Enemies, AI and boss battles
-5. ✅ Levels and gameplay progression
-6. ✅ UI, menus and visual effects
-7. ✅ Audio, upgrades and save system (this phase)
-8. Android optimization and testing
-9. Android APK and signed AAB preparation
-10. Google Play Store publishing materials and release checklist
+Created by **BenCraft-IO**. The project uses Godot Engine 4.3 and GDScript. See the in-game Credits screen for acknowledgements.
