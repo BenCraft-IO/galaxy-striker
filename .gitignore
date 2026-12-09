@@ -16,3 +16,8 @@ android/app/build/
 android/local.properties
 *.apk
 *.aab
+# Android signing / signature artifacts — never commit credentials.
+*.keystore
+*.jks
+*.p12
+*.idsig
