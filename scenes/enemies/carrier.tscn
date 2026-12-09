@@ -1,0 +1,25 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/carrier.gd" id="1_carrier"]
+[ext_resource type="Texture2D" path="res://assets/enemies/carriers/carrier_01.png" id="2_carrier"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_carrier"]
+radius = 45.0
+
+[node name="Carrier" type="Area2D"]
+script = ExtResource("1_carrier")
+collision_layer = 2
+collision_mask = 0
+max_hp = 10
+score_value = 500
+move_speed = 45.0
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="ShipSprite" type="Sprite2D" parent="Visual"]
+texture = ExtResource("2_carrier")
+rotation = 3.14159
+scale = Vector2(1.0, 1.0)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_carrier")

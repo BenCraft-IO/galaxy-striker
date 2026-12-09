@@ -1,0 +1,25 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/bomber.gd" id="1_bomber"]
+[ext_resource type="Texture2D" path="res://assets/ships/enemies/bomber.png" id="2_bomber"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_bomber"]
+radius = 22.0
+
+[node name="Bomber" type="Area2D"]
+script = ExtResource("1_bomber")
+collision_layer = 2
+collision_mask = 0
+max_hp = 3
+score_value = 300
+move_speed = 70.0
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="ShipSprite" type="Sprite2D" parent="Visual"]
+texture = ExtResource("2_bomber")
+rotation = 3.14159
+scale = Vector2(1.0, 1.0)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_bomber")

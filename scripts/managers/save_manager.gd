@@ -12,6 +12,21 @@ const SAVE_VERSION := 1
 signal save_loaded(data: Dictionary)
 signal save_written
 
+## 6-ship roster (2026-12-09, SHIPS_PLAN.md §4): legacy ship ids from
+## the old 4-ship roster map to new ids BY ROLE — what the player
+## bought, not the price. Ownership migrates, coins do not move:
+## nebula owners (paid 8000) keep orion (now 12000), solaris owners
+## (paid 12000) keep celestia (now 20000). No extra charge, no refund.
+const LEGACY_SHIP_IDS := {
+	"striker_mk1": "aurora",
+	"viper_mk2": "vulcan",
+	"nebula_hawk": "orion",
+	"solaris_prime": "celestia",
+}
+## The current roster — any id that is neither new nor legacy is
+## dropped, never kept as a dead id.
+const VALID_SHIP_IDS := ["aurora", "vulcan", "nyx", "orion", "zenith", "celestia"]
+
 
 func default_data() -> Dictionary:
 	return {
@@ -20,11 +35,15 @@ func default_data() -> Dictionary:
 			"xp": 0,
 			"level": 1,
 			"coins": 0,
-			"unlocked_ships": ["striker_mk1"],
-			"selected_ship": "striker_mk1",
+			"unlocked_ships": ["aurora"],
+			"selected_ship": "aurora",
 			"weapon_levels": {},
 			"skins": ["default"],
 			"selected_skin": "default",
+			# Pilot Guide (2026-12-09, Job 2): false until the player
+			# finishes the first-launch guide (SKIP or START GAME).
+			# Old saves get this via _migrate_missing_keys().
+			"pilot_guide_seen": false,
 		},
 		"stats": {
 			"high_score": 0,
@@ -187,21 +206,30 @@ func _sanitize_collections(data: Dictionary) -> void:
 		if _is_whole_number(value):
 			clean_levels[str(key)] = clampi(int(value), 0, 5)
 	player["weapon_levels"] = clean_levels
-	# unlocked_ships: Array of Strings; the MK-1 must always be there.
+	# unlocked_ships: Array of Strings; aurora (the starter) must
+	# always be there. Legacy ids from the old 4-ship roster are
+	# migrated through LEGACY_SHIP_IDS (§4); unknown ids are dropped.
 	var ships = player.get("unlocked_ships", [])
 	if not (ships is Array):
 		ships = []
 	var clean_ships: Array = []
 	for entry in ships:
-		if entry is String and str(entry) != "" and not str(entry) in clean_ships:
-			clean_ships.append(str(entry))
-	if not "striker_mk1" in clean_ships:
-		clean_ships.append("striker_mk1")
+		if entry is String and str(entry) != "":
+			var ship_id := str(entry)
+			if LEGACY_SHIP_IDS.has(ship_id):
+				ship_id = str(LEGACY_SHIP_IDS[ship_id])
+			if ship_id in VALID_SHIP_IDS and not ship_id in clean_ships:
+				clean_ships.append(ship_id)
+	if not "aurora" in clean_ships:
+		clean_ships.append("aurora")
 	player["unlocked_ships"] = clean_ships
 	# selected_ship must be a String that is actually unlocked.
-	var selected := str(player.get("selected_ship", "striker_mk1"))
+	# A legacy selection migrates the same way as the unlocked list.
+	var selected := str(player.get("selected_ship", "aurora"))
+	if LEGACY_SHIP_IDS.has(selected):
+		selected = str(LEGACY_SHIP_IDS[selected])
 	if not selected in clean_ships:
-		selected = "striker_mk1"
+		selected = "aurora"
 	player["selected_ship"] = selected
 	# achievements: {achievement_id: bool}.
 	var achievements = data.get("achievements", {})

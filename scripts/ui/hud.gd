@@ -43,6 +43,7 @@ var _coins_label: Label
 var _xp_label: Label
 var _xp_bar: ProgressBar
 var _shield_label: Label
+var _gun_label: Label
 var _wave_label: Label
 var _lives_display: LivesDisplay
 var _top_bar: HBoxContainer
@@ -62,13 +63,15 @@ var _pause_button: Button
 
 
 ## Small ship icons for the lives display — drawn, never a font glyph.
-## Life system (2026-12-08): 5 hearts, one per life. When a life is
-## lost, the emptied slot pulses red briefly so the loss reads at a
-## glance instead of only as a smaller count.
+## Life system (2026-12-08, cap 7 since 2026-12-09): one heart per
+## life, up to GameManager.MAX_LIVES (7) slots — runs start at 5, so
+## the last two slots sit empty until a LIFE power-up fills them.
+## When a life is lost, the emptied slot pulses red briefly so the
+## loss reads at a glance instead of only as a smaller count.
 class LivesDisplay:
 	extends Control
-	var lives: int = 5
-	var max_lives: int = 5
+	var lives: int = GameManager.STARTING_LIVES
+	var max_lives: int = GameManager.MAX_LIVES
 	var _pulse_slot: int = -1
 	var _pulse_timer: float = 0.0
 
@@ -273,6 +276,7 @@ func _process(delta: float) -> void:
 	_update_bomb_label()
 	_update_boss_bar()
 	_update_shield_label()
+	_update_gun_label()
 
 
 func _on_score_changed(new_score: int) -> void:
@@ -318,6 +322,18 @@ func _update_shield_label() -> void:
 	_shield_label.visible = charges > 0
 
 
+## Multi-Shot gun level: live from the player while a run is going
+## (1 at run start); the max (4) is always shown, so the cap reads.
+func _update_gun_label() -> void:
+	if _gun_label == null:
+		return
+	var level := 1
+	if main != null and main.get("player") != null and is_instance_valid(main.player):
+		level = int(main.player.gun_level)
+	_gun_label.text = "GUN  %d/%d" % [level, PlayerShip.MAX_GUNS]
+	_gun_label.add_theme_color_override("font_color", UIStyle.COLOR_AMBER if level >= PlayerShip.MAX_GUNS else UIStyle.COLOR_CYAN)
+
+
 func _update_bomb_label() -> void:
 	if main == null:
 		return
@@ -345,6 +361,14 @@ func _update_boss_bar() -> void:
 	_boss_box.visible = true
 	_boss_bar.max_value = maxi(1, main.get_boss_max_hp())
 	_boss_bar.value = hp
+	# Enemy Fleet: the bar is titled with the boss's name
+	# (e.g. "THE OVERLORD"), falling back to the generic label when
+	# Main has no name (it always does while a boss is active).
+	# Explicit String: main is untyped here, so := cannot infer.
+	var boss_name: String = ""
+	if main.has_method("get_boss_name"):
+		boss_name = str(main.get_boss_name())
+	_boss_title_label.text = boss_name if boss_name != "" else Localization.translate("capital_ship", GameManager.language)
 	_boss_phase_label.text = "PHASE %d" % maxi(1, main.get_boss_phase())
 
 
@@ -476,6 +500,11 @@ func _build_top_bar() -> void:
 	_shield_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_shield_label.visible = false
 	left.add_child(_shield_label)
+	# Multi-Shot gun level (2026-12-09): always visible — "GUN 1/4"
+	# up to "GUN 4/4" — so the max is clear without redesigning the HUD.
+	_gun_label = UIStyle.make_label("GUN  1/4", 16, UIStyle.COLOR_CYAN)
+	_gun_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	left.add_child(_gun_label)
 	_lives_display = LivesDisplay.new()
 	_lives_display.custom_minimum_size = Vector2(152, 24)
 	_lives_display.mouse_filter = Control.MOUSE_FILTER_IGNORE

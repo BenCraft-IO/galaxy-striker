@@ -1,0 +1,25 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/marauder.gd" id="1_marauder"]
+[ext_resource type="Texture2D" path="res://assets/enemies/advanced/s1_advanced_02.png" id="2_marauder"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_marauder"]
+radius = 32.0
+
+[node name="Marauder" type="Area2D"]
+script = ExtResource("1_marauder")
+collision_layer = 2
+collision_mask = 0
+max_hp = 3
+score_value = 300
+move_speed = 110.0
+
+[node name="Visual" type="Node2D" parent="."]
+
+[node name="ShipSprite" type="Sprite2D" parent="Visual"]
+texture = ExtResource("2_marauder")
+rotation = 3.14159
+scale = Vector2(0.75, 0.75)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_marauder")

@@ -80,6 +80,13 @@ const STRINGS := {
 		"data": "DATA",
 		"selected_ship": "SELECTED SHIP",
 		"take_a_breath": "Take a breath, pilot.",
+		# Pilot Guide + Enemy Database (2026-12-09, Job 2).
+		"pilot_guide": "PILOT GUIDE",
+		"enemy_database": "ENEMY DATABASE",
+		"previous": "PREVIOUS",
+		"next": "NEXT",
+		"skip": "SKIP",
+		"start_game": "START GAME",
 	},
 	"bn": {
 		"subtitle": "একটি নিয়ন মহাকাশ শুটার",
@@ -152,6 +159,13 @@ const STRINGS := {
 		"data": "ডেটা",
 		"selected_ship": "নির্বাচিত জাহাজ",
 		"take_a_breath": "একটু দম নিন, পাইলট।",
+		# Pilot Guide + Enemy Database (2026-12-09, Job 2).
+		"pilot_guide": "পাইলট গাইড",
+		"enemy_database": "শত্রু ডেটাবেস",
+		"previous": "আগের",
+		"next": "পরের",
+		"skip": "এড়িয়ে যান",
+		"start_game": "খেলা শুরু",
 	},
 }
 

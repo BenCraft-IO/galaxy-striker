@@ -2,8 +2,8 @@ class_name ShipSelectScreen
 extends MenuScreen
 ## Ship selection — UI workstream redesign.
 ## Large preview of the currently selected ship on top, then one card
-## per ship with its own extracted sprite preview (5 player variants
-## in assets/ships/player/), stat bars and BUY / SELECT / SELECTED.
+## per ship with its own extracted sprite preview (6 ships in
+## assets/ships/<id>/), stat bars and BUY / SELECT / SELECTED.
 ## Real purchases through ProgressionManager.purchase_ship(); cards
 ## rebuild on every show and after every buy/select. Two-column grid
 ## (device-feedback fix) so cards fit any viewport width.
@@ -29,13 +29,15 @@ func _build_content() -> void:
 	var player: Dictionary = save.get("player", {})
 	_coins_label = UIStyle.make_label("COINS  %d" % int(player.get("coins", 0)), 20, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER)
 	_content.add_child(_coins_label)
-	_selected_preview = UIStyle.make_ship_preview(str(player.get("selected_ship", "striker_mk1")), 130.0)
+	_selected_preview = UIStyle.make_ship_preview(str(player.get("selected_ship", "aurora")), 130.0)
 	_content.add_child(_selected_preview)
 	_selected_name_label = UIStyle.make_label("", 18, UIStyle.COLOR_VIOLET, HORIZONTAL_ALIGNMENT_CENTER)
 	_content.add_child(_selected_name_label)
 	_status_label = UIStyle.make_label("", 16, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER)
 	_content.add_child(_status_label)
 	_build_cards()
+	AdsManager.reward_granted.connect(_on_ads_reward_granted)
+	AdsManager.rewarded_failed.connect(_on_ads_reward_failed)
 
 
 func _build_cards() -> void:
@@ -53,8 +55,8 @@ func _build_cards() -> void:
 	_content.add_child(_cards_grid)
 	var save: Dictionary = ui.get_save_data()
 	var player: Dictionary = save.get("player", {})
-	var selected: String = str(player.get("selected_ship", "striker_mk1"))
-	var unlocked: Array = player.get("unlocked_ships", ["striker_mk1"])
+	var selected: String = str(player.get("selected_ship", "aurora"))
+	var unlocked: Array = player.get("unlocked_ships", ["aurora"])
 	var coins := int(player.get("coins", 0))
 	for ship in _ships:
 		var card := UIStyle.make_panel()
@@ -67,6 +69,10 @@ func _build_cards() -> void:
 		box.add_child(UIStyle.make_label("SPD  " + UIStyle.stat_bar(int(ship.get("speed", 3)), 5), 16, UIStyle.COLOR_TEXT))
 		box.add_child(UIStyle.make_label("PWR  " + UIStyle.stat_bar(int(ship.get("firepower", 3)), 5), 16, UIStyle.COLOR_TEXT))
 		box.add_child(UIStyle.make_label("HULL " + UIStyle.stat_bar(int(ship.get("hull", 3)), 5), 16, UIStyle.COLOR_TEXT))
+		box.add_child(UIStyle.make_label("RTE  " + UIStyle.stat_bar(int(ship.get("fire_rate", 3)), 5), 16, UIStyle.COLOR_TEXT))
+		var special := str(ship.get("special", ""))
+		if special != "":
+			box.add_child(UIStyle.make_label("✦  " + special, 15, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER))
 		box.add_child(UIStyle.make_label(str(ship.get("description", "")), 15, UIStyle.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER, true))
 		if id in unlocked:
 			if id == selected:
@@ -83,6 +89,21 @@ func _build_cards() -> void:
 			buy_button.disabled = coins < cost
 			buy_button.pressed.connect(_on_buy_ship.bind(id))
 			box.add_child(buy_button)
+			# Ads unlock (2026-12-09, final design): watch ads INSTEAD
+			# of paying coins — ads_needed scales with the coin price
+			# (1 ad = 1000 coins of value, so 5000 coins = 5 ads).
+			# Shown only when a rewarded ad can actually be shown
+			# (remote switch ON + online + network ready); when ads
+			# are off the BUY button above is the only path, and the
+			# card looks exactly as it did before this change.
+			if AdsManager.can_show_rewarded():
+				var needed := AdsManager.ads_needed_for_cost(cost)
+				var remaining := AdsManager.ads_remaining_for_unlock("ship", id, cost)
+				var ads_button := UIStyle.make_button("UNLOCK WITH ADS  •  %d LEFT" % remaining, 18, UIStyle.COLOR_CYAN, Vector2(200, 48))
+				ads_button.pressed.connect(_on_unlock_with_ads.bind(id, cost))
+				box.add_child(ads_button)
+				if remaining < needed:
+					box.add_child(UIStyle.make_label("Watched %d of %d ads for this ship." % [needed - remaining, needed], 14, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER))
 			box.add_child(UIStyle.make_label(str(ship.get("unlock_text", "")), 14, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER))
 
 
@@ -107,6 +128,36 @@ func _on_buy_ship(ship_id: String) -> void:
 		_status_label.add_theme_color_override("font_color", UIStyle.COLOR_DANGER)
 		_build_cards.call_deferred()
 		_refresh_coins_label()
+
+
+## One rewarded ad toward unlocking this ship (AdsManager grants the
+## progress only after the ad completes; the reward_granted handler
+## below rebuilds the cards and reports progress / unlock).
+func _on_unlock_with_ads(ship_id: String, cost: int) -> void:
+	var needed := AdsManager.ads_needed_for_cost(cost)
+	if not AdsManager.request_rewarded("unlock", {"item_type": "ship", "item_id": ship_id, "ads_needed": needed}):
+		_status_label.text = "Ad not available — try again."
+		_status_label.add_theme_color_override("font_color", UIStyle.COLOR_DANGER)
+
+
+func _on_ads_reward_granted(kind: String, payload: Dictionary) -> void:
+	if kind != "unlock" or not visible:
+		return
+	_status_label.text = str(payload.get("message", ""))
+	_status_label.add_theme_color_override("font_color", UIStyle.COLOR_GOOD if bool(payload.get("unlocked", false)) else UIStyle.COLOR_AMBER)
+	ui.reload_save_data()
+	_build_cards.call_deferred()
+	_refresh_coins_label()
+
+
+func _on_ads_reward_failed(kind: String, reason: String) -> void:
+	if kind != "unlock" or not visible:
+		return
+	if reason == "closed_early":
+		_status_label.text = "Ad closed early — no progress."
+	else:
+		_status_label.text = "Ad not available — try again."
+	_status_label.add_theme_color_override("font_color", UIStyle.COLOR_DANGER)
 
 
 func _on_select_ship(ship_id: String) -> void:

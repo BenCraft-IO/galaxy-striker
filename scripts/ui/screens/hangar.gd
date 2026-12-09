@@ -42,7 +42,7 @@ func _build_content() -> void:
 	var player: Dictionary = save.get("player", {})
 	_coins_label = UIStyle.make_label("COINS  %d" % int(player.get("coins", 0)), 20, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER)
 	_content.add_child(_coins_label)
-	_ship_preview = UIStyle.make_ship_preview(str(player.get("selected_ship", "striker_mk1")), 170.0)
+	_ship_preview = UIStyle.make_ship_preview(str(player.get("selected_ship", "aurora")), 170.0)
 	_content.add_child(_ship_preview)
 	_ship_name_label = UIStyle.make_label("", 18, UIStyle.COLOR_VIOLET, HORIZONTAL_ALIGNMENT_CENTER)
 	_content.add_child(_ship_name_label)

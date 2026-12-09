@@ -7,9 +7,12 @@ extends Node
 ## the ProgressionManager curve against banked + run XP and emits
 ## level_up; Main persists the new level and pays the coin reward), run
 ## kill counters for achievements.
-## Life system (2026-12-08): every run starts with exactly MAX_LIVES
-## (5). The old difficulty/upgrade-scaled starting lives are retired;
-## the extra-life power-up is the only way to regain a life (cap 5).
+## Life system (2026-12-08, cap raised 2026-12-09): every run starts
+## with exactly STARTING_LIVES (5). The old difficulty/upgrade-scaled
+## starting lives are retired; the extra-life power-ups are the only
+## way to go above the starting lives, capped at MAX_LIVES (7) — HEAL
+## restores a life up to the cap, and the LIFE (heart) power-up adds
+## an extra life up to the cap.
 ##
 ## Wave/level mapping (Phase 5 decision): wave == level. One wave is one
 ## level; GameManager.get_level() returns the current wave. The spawner
@@ -21,7 +24,8 @@ enum GraphicsQuality { LOW, MEDIUM, HIGH }
 
 const GAME_VERSION := "0.1.0-phase9"
 const GAME_NAME := "Galaxy Striker"
-const MAX_LIVES := 5
+const MAX_LIVES := 7
+const STARTING_LIVES := 5
 
 # --- Wave-clear awards (single source of truth for Phase 7) ------------
 # Awarded once per cleared wave: score 100 * wave, coins 10 + 5 * wave,
@@ -50,7 +54,7 @@ var state: State = State.MENU
 var score: int = 0
 var coins: int = 0
 var xp: int = 0
-var lives: int = MAX_LIVES
+var lives: int = STARTING_LIVES
 var wave: int = 1
 var difficulty: Difficulty = Difficulty.NORMAL
 var auto_fire: bool = true
@@ -314,16 +318,17 @@ func get_spawn_interval_multiplier() -> float:
 
 
 func get_starting_lives() -> int:
-	# Life system (2026-12-08, Ben's brief): every new game starts
-	# with EXACTLY MAX_LIVES (5) — no difficulty scaling, no upgrade
-	# bonus. The old rule (easy 4 / normal 3 / hard 2 + hull_plating
-	# and ship-hull bonus lives) is retired: difficulty still scales
-	# enemy HP / bullet speed / spawn rate, and the extra-life
-	# power-up is the only way to regain a life, capped at 5.
+	# Life system (2026-12-08, Ben's brief, cap raised 2026-12-09):
+	# every new game starts with EXACTLY STARTING_LIVES (5) — no
+	# difficulty scaling, no upgrade bonus. The old rule (easy 4 /
+	# normal 3 / hard 2 + hull_plating and ship-hull bonus lives) is
+	# retired: difficulty still scales enemy HP / bullet speed /
+	# spawn rate, and the extra-life power-ups (HEAL restores, LIFE
+	# adds) are the only way to go above 5, capped at MAX_LIVES (7).
 	# ProgressionManager.get_bonus_lives() is kept for compatibility
 	# but no longer feeds starting lives (see the remaining-issue
 	# note: the hull_plating shop text still promises +lives).
-	return MAX_LIVES
+	return STARTING_LIVES
 
 
 # ------------------------------------------------------ progression awards
@@ -343,12 +348,17 @@ func award_wave_clear(cleared_wave: int) -> Dictionary:
 
 
 ## Extra flat bonus when a boss is defeated (on top of the boss kill
-## score and the wave-clear award that follows). Returns the amounts.
-func award_boss_defeat() -> Dictionary:
+## score and the wave-clear award that follows). Tiered by boss
+## index (ENEMY_PLAN.md §10c): +25% per tier, rounded — Classic
+## (tier 0) is the old flat 500/50/100, Omega (tier 6) is
+## 1250/125/250. Default tier 0 preserves the old values.
+## Returns the amounts.
+func award_boss_defeat(tier: int = 0) -> Dictionary:
+	var mult := 1.0 + 0.25 * float(maxi(0, tier))
 	var amounts := {
-		"score": BOSS_DEFEAT_SCORE,
-		"coins": BOSS_DEFEAT_COINS,
-		"xp": BOSS_DEFEAT_XP,
+		"score": int(round(BOSS_DEFEAT_SCORE * mult)),
+		"coins": int(round(BOSS_DEFEAT_COINS * mult)),
+		"xp": int(round(BOSS_DEFEAT_XP * mult)),
 	}
 	add_score(amounts["score"])
 	add_coins(amounts["coins"])

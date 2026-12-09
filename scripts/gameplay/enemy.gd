@@ -27,6 +27,11 @@ signal shoot_requested(position: Vector2, direction: Vector2, speed: float)
 ## pool as Kind.MISSILE. Gunners fire one every 3rd shot; the Boss's
 ## aimed spread is all missiles.
 signal missile_requested(position: Vector2, direction: Vector2, speed: float)
+## Enemy Fleet (2026-12-09): drone summons. Carriers launch drones and
+## some bosses summon them — requested on this signal so Main can
+## route them through the spawner hook (spawner.spawn_drones_at).
+## Enemies never spawn other enemies directly.
+signal summon_requested(count: int, at_position: Vector2)
 
 ## A11 (2026-12-08): engine flame — the existing orange flame texture,
 ## flickering above the hull (enemies fly downward, so the exhaust

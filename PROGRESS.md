@@ -2561,3 +2561,500 @@ Audit report: `AUDIT_REPORT.md` (project root).
   ("Android Debug (no Gradle)"), real HOME. Contains the audit
   fixes, all 4 P0 fixes and the 5-life system. Never installed/run
   on a real phone by any agent.
+
+## Jobs 1+2 — Global scrolling & back button, Pilot Guide, Enemy Database, creator credits ✅ COMPLETE (2026-12-09)
+
+Two coordinated jobs in one build (they share the menu/scroll/back-button systems). All work in this section; no push yet (parent handles it).
+
+### Job 1 — scroll root cause (found empirically, Godot 4.3 source read)
+
+Godot 4.3 `scroll_container.cpp` `gui_input()` has NO `InputEventScreenTouch`/`InputEventScreenDrag` branch at all. Drag scrolling is driven only by emulated MOUSE events, and the LEFT-press path returns early unless `DisplayServer::is_touchscreen_available()` (false under Xvfb/headless, true on a real phone). On a real phone the emulated-mouse path exists, but any press on a child Button/Card/Slider is accepted by that child, so the container never sees the press and the drag never starts. Conclusion: native drag scrolling works only from bare labels/gaps, never from cards or buttons — exactly Ben's report ("swiping over content doesn't scroll, users must drag the narrow scrollbar"). Probe evidence (temporary `-- --scrollprobe` mode, since removed): content 1154 px vs 638 px viewport; programmatic `scroll_vertical = 300` sticks; mouse wheel works (0→79→159→239); touch drag on a plain label — container saw all 12 events, scroll stayed 0; drag on a BUY button — container saw 0 events (button ate the press), no purchase.
+
+### Job 1 — implementation (`scripts/ui/menu_screen.gd`, rewritten base)
+
+- Fixed header: panel holds a VBox with header HBox + ScrollContainer. Header = Back button (132×56, cyan, extracted `icon_arrow_left.png` + "BACK" label, `ui.go_back()`) + centred title + same-size spacer. Title moved out of scroll content. Screens with no title/Back (splash, main menu) get no header. Bottom Back button removed.
+- Touch-drag scrolling in `_input()` (runs BEFORE GUI dispatch, so it sees every press regardless of child under the finger): 12 px deadzone; vertical (|dy|>|dx|) scrolls 1:1 with sub-pixel accumulator; horizontal is left alone (sliders keep working) and fires virtual `_on_horizontal_swipe(direction)`; once scrolling is confirmed the release is marked handled so a scroll can never fire the button under the finger; fling on release (velocity decay in `_process`, min 300 px/s, clamped to 4000 px/s). Gates: press inside scroll rect, not on scrollbar (native), not when nothing to scroll (effective range `bar.max_value - bar.page <= 0` — Godot 4.3 sets bar max = content height, page = viewport height, so a fitting screen still reads a large max_value), not on an OptionButton (popup opens on press), not while quit-confirm is visible. Mouse left-button drags use the same path; wheel left native. `hide_screen()` cancels drag/fling. Footer support (`has_footer` + virtual `_build_footer()`); `_fit_panel` subtracts header/footer heights.
+- Safe areas: `_fit_panel()` centres the panel inside `DisplayServer.get_display_safe_area()`. **Bug found by the ultrawide smoke run and fixed:** the safe area is in WINDOW pixels but the panel is laid out in CANVAS units — at 2400×1080 the 2400×1080 safe area was mistaken for a 2400×1080 canvas and panels came out 993 tall in a 720-tall viewport. Now converted by the GUI scale (window / visible rect) before use; at 1280×720 window == canvas, which is why it was invisible there.
+- Every scrollable screen got the fix via the shared base: Ships, Hangar, Levels, Achievements, Settings, Credits, Pilot Guide, Enemy Database. Navigation unchanged (`UIManager.go_back()`); main-menu Back shows the exit confirmation; system Back follows the same rules.
+
+### Job 2 — Pilot Guide (`scripts/ui/screens/pilot_guide.gd`, `scenes/ui/pilot_guide.tscn`)
+
+7 illustrated pages, shown automatically on first launch only (completion saved in `SaveManager` player `pilot_guide_seen`, migrated for old saves; replayable from PILOT GUIDE on the main menu; PREVIOUS/NEXT/SKIP/START GAME; horizontal swipe turns pages; fits all Android screens; safe exit). Pages use real systems only: (1) WELCOME — Ben's exact line "Welcome to Galaxy Striker. You are humanity's last line of defense against hostile space forces." (2) MOVEMENT — floating joystick, all directions. (3) WEAPONS — FIRE button, projectiles, auto-fire. (4) BOMBS — destroys normal enemies/asteroids within 320 px, heavy boss damage, clears all enemy bullets, 8 s cooldown. (5) SURVIVAL — 5 lives, every hit costs 1 life, respawn + 2 s invulnerability, Game Over + RETRY. (6) PROGRESSION — coins, XP, levels, ships, hangar upgrades, boss waves every 3rd from wave 4. (7) READY — Ben's exact "Pilot, your mission begins now!" Backing out via Back does NOT mark it seen (shows again next launch); SKIP/START GAME do. `UIManager.maybe_show_first_launch_guide()` runs after the splash; suppressed in smoke/shots modes.
+
+### Job 2 — Enemy Database (`scripts/enemies/enemy_database.gd`, `scripts/ui/screens/enemy_database.gd`, `scenes/ui/enemy_database.tscn`)
+
+Reads the SAME config gameplay uses — HP/score/speed/sprite read off the enemy scenes (instantiated, read, freed); fire constants from the enemy classes' own constants; wave scaling from `Spawner.WAVE_HP_SCALE_PER_WAVE` (0.10) / `WAVE_SPEED_SCALE_PER_WAVE` (0.05, cap 10 waves); asteroids from `Asteroid.HP_*/SPEED_*` consts; player weapon from `ProgressionManager` (current ship + upgrades). Entries: Drone, Weaver, Gunner, Boss, Small/Medium/Large Asteroid. Each card: sprite, name, category, first wave, score, HP, hits to destroy at current weapon, est. TTK, move speed, contact/projectile damage ("1 life"), firing interval + shots per 10 s, bullet/missile speed, boss phase details incl. weakness "None implemented", abilities, strategy. Damage model (honest): every enemy hit costs exactly 1 life out of 5 — no per-projectile damage numbers exist. TTK estimate: `(hits−1) × fire_interval + 500 px / PlayerBullet.SPEED (720)`, labelled an estimate at ~500 px range. Categories shown: Standard Fighters, Advanced Fighters, Bosses, Hazards. A note states Bombers/Interceptors/Elite have no implemented enemy (sprites exist in the art pack, no stats invented). No encounter tracking exists in the game (verified by grep), so all entries are shown with a note — no LOCKED/UNKNOWN invented. Shared-config refactors (literal → named const, same values): `asteroid.gd` gained `HP_SMALL/MEDIUM/LARGE` (1/3/5) + `SPEED_SMALL/MEDIUM/LARGE` (95/55/35); `spawner.gd` gained `WAVE_HP_SCALE_PER_WAVE` / `WAVE_SPEED_SCALE_PER_WAVE` / `WAVE_SPEED_SCALE_CAP`.
+
+### Job 2 — Credits rewrite (`scripts/ui/screens/credits_screen.gd`) + social links
+
+Old "Design and code: Ruhi (Muse) with Ben" and "All ships, art and audio are original works made for this game." removed. Now: logo, "Created by Ben", "A NEON SPACE SHOOTER", "Game concept, creative direction and project ownership: Ben.", "Developed with Godot Engine 4.3", FOLLOW THE DEVELOPER with three labeled text buttons (GitHub • Prog-Ben, X • @nanogain_x, Telegram • @benjiralahi) opening via `OS.shell_open()`, PROJECT (repo), TECHNOLOGY (Godot Engine 4.3 + GDScript, MIT license line), ACKNOWLEDGEMENTS (honest: AI-generated atlas artwork cleaned/cut by the team — not hand-drawn originals; synthesized audio — no licensed tracks; "Development assistance: Muse (Ruhi) — a development tool, not the creator."), "Thank you for playing!". Social icons are labeled text buttons, never fake brand logos (none in the atlases). Verified 2026-12-09: GitHub https://github.com/Prog-Ben live (profile "Prog-Ben (Ben)", lists Galaxy Striker); Telegram https://t.me/benjiralahi live (@benjiralahi). X https://x.com/nanogain_x could NOT be verified — `browser.open` failed with "Domain x.com is blocked by policy" and must not be retried; the exact URL Ben gave is used as-is (verification gap to report).
+
+### Atlas UI icons (addendum to `ASSET_EXTRACTION_REPORT.md`)
+
+Ben re-shared the two atlases (byte-identical to the overhaul sheets, md5-verified). Extracted 16 clean transparent PNGs into `res://assets/ui/icons/` with the overhaul's luminance-key method (alpha ramps 12→55, 0.6 px feather), verified on a contact sheet: `icon_play`, `icon_pause`, `icon_settings`, `icon_close`, `icon_home`, `icon_trophy`, `icon_star`, `icon_info`, `icon_arrow_left`, `icon_arrow_right`, `icon_music`, `icon_sound`, `icon_crown`, `icon_help`, `icon_heart`, `icon_shield`. Deliberately NOT extracted (second time): the button pills with baked-in text (one reads "GO!GNE" — garbled AI text; would break Bangla localisation); Godot buttons with real text stay.
+
+### Menu integration
+
+Main menu now has 9 buttons: PILOT GUIDE added after PLAY, ENEMY DATABASE after ACHIEVEMENTS, same style. Both screens get fixed upper-left Back, smooth touch scrolling, responsive content, safe-area handling. New localisation keys EN + BN: `pilot_guide`, `enemy_database`, `previous`, `next`, `skip`, `start_game`.
+
+### Test fixes found along the way (test-side only, no gameplay changes)
+
+- Step 28 game-over flake: a plain 10-hit `take_hit()` loop is flaky — the first hit starts the 0.9 s respawn, during which `take_hit()` is a no-op (`player.gd:173` guards `_respawning`), so arriving with 2 lives left the run at 1 life, still PLAYING, and boss/victory/achievement steps cascaded. Now deterministic: `GameManager.lives = 1`, finish respawn if respawning, clear shield charges + invulnerability, then `take_hit()` (max 3 tries).
+- Step 103 settings slider: the horizontal drag must be fed via `Input.parse_input_event` (the true touch path — emulates mouse for GUI sliders) and asserted in the following step (async). The vertical scroll must not happen before the horizontal drag processes (it scrolls the slider out of view). Now both drags are fed via_parse in queue order (horizontal first) and both asserted in step 104.
+- Smoke input feeding vs canvas/window coordinates: GUI canvas units map to window pixels by `gui_scale = viewport_size / visible_rect_size` (step 67 already did this). In portrait 720×1280 the canvas is 1280×2275 against a 720×1280 window (scale 0.5625) — feeding canvas coordinates as window pixels landed presses ~1.8× off, outside the scroll rect. `_smoke_feed_input` now scales event positions (and drag relatives) to window pixels for the real viewport paths (push_input / parse_input_event); the headless direct `_input()` feed keeps canvas units.
+- Step 102 ship-select: split into two frames (show, then drag — cards are rebuilt synchronously in `show_screen`, so rects are stale in the same frame) and the press point is clamped into the scroll rect (at 720p the first BUY button's centre is 0.6 px past the scroll rect's bottom edge, so no drag started). At 720×1280 the content exactly fits (bar max == page == 1051), so the test reports "no scroll needed; drag on BUY buys nothing" instead of failing.
+
+### Automated test results (smoke suite: 126 baseline + 25 new = 151 checks)
+
+Final code, all green (0 FAIL, 0 SCRIPT ERRORs; only benign ALSA no-sound-card noise and the "1 resources still in use at exit" shutdown note):
+- Xvfb 1280×720: **152 PASS / 0 FAIL** (ship-select drag on BUY scrolls v 250, no purchase; settings slider 80→50; settings scroll v 837).
+- Xvfb 720×1280 portrait: **151 PASS / 0 FAIL** (ship select: content fits, no scroll needed, drag buys nothing).
+- Xvfb 2400×1080 ultrawide: **152 PASS / 0 FAIL** (after the safe-area unit fix; before it, 8 layout FAILs — panels 993 tall in a 720-tall viewport).
+- Headless: **151 PASS / 0 FAIL**.
+- Screenshots reviewed (1280×720): `05-pilot-guide.png` (page 1, fixed header, exact welcome line, PREVIOUS/SKIP/1/7/NEXT), `06-enemy-database.png` (intro + scaling note, Drone card stats match live config), `07-credits.png` (Created by Ben, FOLLOW THE DEVELOPER buttons), `02-ship-select.png` (fixed header, 2-column cards). No visual issues. Note: the renumbered shots left stale `05-gameplay.png` / `06-pause.png` (Dec 8, old numbering) in `screenshots/` — current gameplay/pause shots are `08-gameplay.png` / `09-pause.png`.
+- Temporary `-- --scrollprobe` mode removed from `main.gd` (const, vars, hooks, all probe helpers, `_run_scroll_probe`); parse check + smoke run clean after removal.
+
+### Debug APK v6
+
+- Path: `builds/android/galaxy-striker-debug.apk` (versioned copy `galaxy-striker-debug-v6.apk`; v5 backed up to `galaxy-striker-debug-v5.apk`, SHA `cbc82fb3…` verified before overwrite).
+- Size 73,230,839 bytes (~69.8 MB). SHA-256 `21a12e84bad799d4668327794b275dc1cb82508d9ba493aad399e673ffc7f23b`.
+- Built with preset "Android Debug" (Gradle). Export exit 0, 0 errors in the log. APK contents verified: contains `pilot_guide.scn`, `enemy_database.scn`, and the 16 new UI icons.
+- Build notes: `java` was not on PATH — installed `openjdk-17-jdk` 17.0.21.1 via apt (a hung system `apt-get update`, PID 842, 1h47m, 0 CPU, was killed first; then `apt-get update` fetched 46.3 MB at ~115 kB/s). The editor settings already pointed at `/usr/lib/jvm/java-17-openjdk-amd64` and `/home/hatch/Android/sdk`. First export attempt failed: the Gradle wrapper tried to download Gradle 8.2 because it runs as root (`user.home=/root`) and `/root/.gradle/wrapper/dists/` had only a 0-byte `.part` file — the complete distribution lives in `/home/hatch/.gradle/wrapper/dists/` (Dec 8, Phase 9) — and the wrapper download failed on the proxy SSL. Fix: export with `GRADLE_USER_HOME=/home/hatch/.gradle` (complete cached distribution + proxy config + init script) and `GRADLE_OPTS`/`JDK_JAVA_OPTIONS=-Djava.net.preferIPv4Stack=true` (Phase 9 fix). Also note: `/root/.gradle/` has lost its `gradle.properties` / `init.d/` since Phase 9 (rootfs rebuild) — only `wrapper/` remains; future exports should use `GRADLE_USER_HOME=/home/hatch/.gradle` or restore those files under `/root/.gradle/`.
+- Never installed/run on a real phone by any agent.
+
+### Awaiting Ben (device tests — NOT marked passed)
+
+Ben's real-device test list: Ships swipe up/down, scroll to last ship, tap purchase, return via fixed Back, repeat in Settings/Achievements/Levels, system Back, header never scrolls, buttons functional. Plus: first-launch guide appearance on a fresh install, guide swipe feel, Enemy Database readability on his phone, Credits social links opening (esp. X), and the fixed Back button's safe-area behaviour on his phone's cutout. VM verification covers layout/scroll/input at 720×1280, 1080×1920-equivalent (1280×720 landscape), 2400×1080, and headless — a real phone's touch + safe area is still the ground truth.
+
+### Remaining issues / notes
+
+- X URL live verification blocked by policy (see above) — use Ben's exact URL; gap reported.
+- `hull_plating` text conflict and the 16 KB page-size item are unchanged from before this job (see earlier sections).
+- `.gitignore` still lacks `*.keystore`/`*.jks`/`*.idsig`; README is stale; `screenshots*/` still import as textures (APK bloat — v6 is ~6 MB larger than v5, partly the new screenshots).
+- No GitHub push in this round (parent handles the push). Changed files for the push: `scripts/main.gd`, `scripts/ui/menu_screen.gd`, `scripts/ui/ui_manager.gd`, `scripts/managers/save_manager.gd`, `scripts/ui/localization.gd`, `scripts/ui/screens/main_menu.gd`, `scripts/ui/screens/pilot_guide.gd`, `scenes/ui/pilot_guide.tscn`, `scripts/enemies/enemy_database.gd`, `scripts/ui/screens/enemy_database.gd`, `scenes/ui/enemy_database.tscn`, `scripts/gameplay/asteroid.gd`, `scripts/systems/spawner.gd`, `scripts/ui/screens/credits_screen.gd`, `scripts/gameplay/player.gd`, `assets/ui/icons/*.png` (+ `.import` files), `ASSET_EXTRACTION_REPORT.md`, `PROGRESS.md`, plus the still-unpushed v5 icon change (`project.godot`, `icon.png`, `icon.png.import`).
+
+## 6-ship roster (2026-12-09) — SHIPS_PLAN.md ✅ COMPLETE
+
+Replaced the 4-ship roster (striker_mk1 / viper_mk2 / nebula_hawk /
+solaris_prime) with the 6-ship roster from Ben's new sheet
+(assets/ships/reference/player-ships-sheet.jpg): aurora (starter, 0),
+vulcan (5000), nyx (8000), orion (12000), zenith (16000), celestia
+(20000). Stats, prices and migration exactly per SHIPS_PLAN.md §2–§4;
+no invented stats, no progression reset.
+
+### Sprites (ASSET_EXTRACTION_SHIPS.md, all 6 Clean, verified on disk)
+
+- `assets/ships/<id>/<id>.png`: aurora 279×178, vulcan 241×236,
+  nyx 215×241, orion 220×246, zenith 239×241, celestia 244×244 — all
+  RGBA, transparent, all point UP, no rotation needed. Visually
+  verified on a dark contact sheet: no panel border, no label text,
+  no neighbour glow; Celestia's halo ring intact.
+- Also extracted (NOT wired in v1, available for a later pass):
+  9 engine-flame streaks (`assets/ships/<id>/engine_flame_<n>.png` —
+  clean colour variants, taper to a point at the TOP, so flip
+  vertically before using as a downward trail), 5 shield bubbles
+  (`assets/ships/effects/shields/`), 4 explosion frames
+  (`assets/ships/effects/destruction/`). The shared flame sprite and
+  the existing shield ring (`shield_ring.gd`, atlas shield sphere)
+  are kept for v1 per the plan.
+- Old `assets/ships/player/*.png` kept, not deleted;
+  `player_small.png` stays the UIStyle fallback for unknown ids.
+  The full labelled sheet is reference only, never an in-game texture.
+
+### Geometry decisions (per-ship, measured from the extraction report)
+
+- Baked-in flames (hull-vs-flame split in the report): aurora 23 px,
+  vulcan 32, nyx 28, orion 31, zenith 41, celestia 44 — fractions
+  0.116–0.180, all below the old fixed-20% assumption.
+  `_apply_ship_sprite` now takes the fraction per ship
+  (`SHIP_FLAME_HEIGHT_PX` in player.gd); f = 0.20 reproduces the old
+  offsets exactly. On-screen flame-top positions: aurora 17.6 px,
+  vulcan 20.9, nyx 26.3, orion 25.0, zenith 17.8, celestia 16.5 px
+  below the collision centre (old fixed offsets would have sat the
+  animated flame ~2–9 px too high).
+- Aurora is wider than tall (279×178): the plan's 72 px width
+  normalisation would make it ~46 px tall vs ~71–81 px for the other
+  five. Area-matched instead — aurora target width 90 px
+  (`SHIP_TARGET_WIDTHS` in player.gd), ~57 px tall on screen.
+  On-screen sizes: aurora 90×57, vulcan 72×71, nyx 72×81,
+  orion 72×81, zenith 72×73, celestia 72×72; bounding-box areas
+  ~5070–5810 px² across all six. Collision radius stays 26 for all.
+
+### Code changes
+
+- `data/ships.json`: 6 ships with the plan's stats + new fields
+  `fire_rate` (3/5/4/2/3/4), `special` (Balanced — no weakness /
+  Assault Overdrive / Slipstream / Siege Plating / Ghost Field /
+  Elite Core), `bonus_shield_charges` (0 except zenith = 1).
+- `scripts/managers/progression_manager.gd`: `get_fire_interval()`
+  multiplies the ship fire_rate stat (stat 3 = 1.00×, 5 = 0.86×,
+  2 = 1.07×, 4 = 0.93×) with the existing upgrade factor;
+  `get_shield_charges()` adds the selected ship's
+  `bonus_shield_charges` (zenith Ghost Field = +1 at run start);
+  selected-ship default `striker_mk1` → `aurora`.
+- `scripts/managers/save_manager.gd`: defaults + validator →
+  `aurora`; legacy-id migration map (`striker_mk1`→`aurora`,
+  `viper_mk2`→`vulcan`, `nebula_hawk`→`orion`,
+  `solaris_prime`→`celestia`); ids that are neither new nor legacy
+  are dropped; aurora is always owned. Grandfathering per the plan:
+  nebula owners keep orion, solaris owners keep celestia, no extra
+  charge, no refund, coins do not move.
+- `scripts/gameplay/player.gd`: `SHIP_SPRITES` → 6 new paths,
+  fallback aurora; per-ship flame fractions + aurora width override
+  (above). Shared flame sprite kept for v1.
+- `scripts/ui/ui_style.gd`: `SHIP_TEXTURES` → 6 new paths.
+- `scripts/ui/screens/ship_select.gd`: defaults → aurora; new
+  `RTE` fire-rate stat row + `✦ <special>` line per card; 6 cards
+  in the existing 2-column grid.
+- `scripts/ui/screens/hangar.gd`, `splash_screen.gd`,
+  `credits_screen.gd:39` (preview call only), `main_menu.gd:167`
+  (fallback name): → aurora / AURORA. No other credits line touched
+  (credits links corrected separately — see below).
+- `scripts/main.gd` smoke: baseline 1546–1547 → aurora; step 40
+  rewritten for the new roster (see below); sel0 default 3496 →
+  aurora. Pilot Guide / Enemy Database: grepped — no ship ids or
+  ship names in either, nothing to update.
+- GitHub rename (Ben, 2026-12-09 ~11:31): BenCraftIO → BenCraft-IO.
+  Credits `SOCIAL_URLS["github"]` and smoke step 113 now expect
+  https://github.com/BenCraft-IO (parent updated both; verified, not
+  reverted). X https://x.com/benjiralahi, Telegram
+  https://t.me/benjiralahi, no repo link in Credits — unchanged.
+
+### Smoke suite — step 40 extended (SHIPS_PLAN.md §5.9)
+
+Same step number (no renumbering): legacy-save migration (old
+roster + a bogus id written to disk, loaded back → aurora/vulcan/
+orion/celestia, selected celestia, bogus dropped, baseline restored
+before the purchase checks); vulcan purchase 5000 with exact
+deduction; rejections (celestia 20000 too expensive, vulcan already
+owned); select persists; all 6 textures load; fire_rate lever
+(vulcan 0.129 s vs aurora 0.150 s, no upgrade levels); zenith Ghost
+Field (+1, 0 on the other five); select survives a simulated restart
+(fresh load from disk).
+
+### Automated test results (smoke suite, headless)
+
+- **156 PASS / 0 FAIL** (was 151–152 at v6; +5 net: 8 new ship
+  checks, −3 retired old-ship checks), run twice — the second run
+  after the BenCraft-IO URL change, credits check included.
+  New checks all PASS: migration, vulcan purchase (10205 → 5205
+  coins), rejections, select persists, all 6 textures load,
+  fire_rate lever (vulcan 0.129 s, aurora 0.150 s), zenith Ghost
+  Field, select survives reload. Ship-select touch-scroll check
+  still PASS (drag on BUY scrolls v 250, no purchase).
+  Only benign noise: ALSA no-sound-card + "1 resources still in
+  use at exit" shutdown note, as before.
+
+### Not done / remaining
+
+- No APK built in this round (separate worker does the v7 debug APK
+  per Ben's rule: whole build first, APK last). No release AAB.
+- No GitHub push (blocked until Ben installs the Muse GitHub App on
+  BenCraft-IO). Changed files for the push queue: `data/ships.json`,
+  `scripts/managers/save_manager.gd`,
+  `scripts/managers/progression_manager.gd`,
+  `scripts/gameplay/player.gd`, `scripts/ui/ui_style.gd`,
+  `scripts/ui/screens/ship_select.gd`,
+  `scripts/ui/screens/hangar.gd`,
+  `scripts/ui/screens/splash_screen.gd`,
+  `scripts/ui/screens/credits_screen.gd`,
+  `scripts/ui/screens/main_menu.gd`, `scripts/main.gd`,
+  `assets/ships/aurora/*`, `assets/ships/vulcan/*`,
+  `assets/ships/nyx/*`, `assets/ships/orion/*`,
+  `assets/ships/zenith/*`, `assets/ships/celestia/*`,
+  `assets/ships/effects/shields/*`,
+  `assets/ships/effects/destruction/*`,
+  `assets/ships/reference/player-ships-sheet.jpg` (+ `.import`
+  files), `ASSET_EXTRACTION_SHIPS.md`, `SHIPS_PLAN.md`,
+  `PROGRESS.md`.
+- Engine-flame streaks / shield bubbles / explosion frames are
+  extracted and clean but unwired — a follow-up can swap them in
+  (remember: flip the streaks vertically for a downward trail).
+- Ben's manual per-ship checklist (selection, correct ship in
+  gameplay, movement, shooting, collision/damage,
+  health/destruction, power-ups, persistence after restart, no
+  missing textures, no debugger errors, UI fits Android sizes,
+  smooth performance) still needs his real-device pass on the v7 APK.
+
+## Shield bug fix — 2026-12-09 (Ben's report: collected shield had no effect)
+
+### Root cause (proven headlessly, not guessed)
+
+- The shield mechanic itself was sound: `Powerup._apply_effect`
+  (`scripts/gameplay/powerup.gd:120-121`) calls
+  `PlayerShip.add_shield_charge()`, and `PlayerShip.take_hit()`
+  (`scripts/gameplay/player.gd:203-217`) absorbs a hit per charge
+  (charge consumed, 0.8 s invulnerability, no life lost). A live
+  60 s soak with the spawner running showed 9 shield gains, 9
+  absorbs, and every life lost happening with 0 charges — bullet
+  (orb + missile), drone, asteroid and direct `take_hit()` paths
+  all absorb correctly.
+- The break was the respawn: `finish_respawn()` called
+  `reset_player()`, which unconditionally ran `_apply_loadout()`,
+  re-deriving `shield_charges` from progression (usually 0).
+  A shield collected while the ship was hidden for the 0.9 s
+  respawn — the hidden ship stays monitorable, so a drop falling
+  onto the respawn point IS collected (charges 0 -> 1, ring on)
+  — was silently wiped back to 0 when the respawn finished, so
+  the next hit cost a life exactly as if no shield had been
+  collected. Reproduced deterministically before the fix
+  (charges 1 -> 0 across `finish_respawn`, next hit 4 -> 3 lives).
+- A life loss can only happen at 0 charges (a shielded hit is
+  absorbed), so the only charges a respawn can ever destroy are
+  ones collected during the hide window — which is exactly the
+  reported symptom.
+
+### Fix (root cause, no new shield system, no effect change)
+
+- `scripts/gameplay/player.gd`: `reset_player(spawn_pos,
+  fresh_run: bool = true)` — the full loadout (speed / fire
+  interval / shield charges from `ProgressionManager`) now
+  applies on run start only. `finish_respawn()` calls
+  `reset_player(_spawn_pos, false)`, which keeps the live loadout
+  and re-shows the ring from the preserved `shield_charges`.
+  One charge still absorbs exactly one hit, max 3, as designed.
+- Side effect to know: a run-start shield (zenith Ghost Field
+  +1, `shield_capacity` levels) is no longer re-granted on every
+  respawn — it is a run-start grant ("starts every run with an
+  extra shield charge"), and respawning now preserves whatever
+  charges the run actually has. The old step-28 smoke comment
+  claiming `finish_respawn` restores progression charges is
+  corrected in `scripts/main.gd`.
+- Not changed: lives rule, economy, ship stats, save data. No
+  APK built, no GitHub push.
+
+### Audit of the other six power-ups (all fine, no fix needed)
+
+Traced through the same real area-collection path and verified
+live (throwaway repro, deleted afterwards): HEAL restores a life
+(4 -> 5) and pays +100 score at max lives; COIN +50 coins; GEM
++100 XP; STAR +250 score; MAGNET +150 coins (per the shipped
+design — a coin bonus, not a pickup-attraction effect; the
+"magnet attracts pickups" wording in the task brief does not
+match `powerup.gd` / PROGRESS.md); RAPID sets rapid fire for
+8 s — 13 shots/s measured vs ~6-7 without (0.15 s x 0.55).
+Only SHIELD was broken, and only via the respawn wipe above —
+none of the other six write state that `_apply_loadout` touches.
+
+### Regression checks (new smoke steps 115-123, `scripts/main.gd`)
+
+- 115-116: SHIELD collected through the real area path (1
+  charge, ring on) -> hit absorbed, no life lost, charge consumed.
+- 117: next hit after the charge is spent costs a life (5 -> 4,
+  ship respawns) — the shield properly breaks.
+- 118-120: shield collected during the respawn hide survives
+  `finish_respawn` (charge + ring intact) and absorbs the next
+  hit (lives stay 4) — the root-cause regression.
+- 121-122: one sweep of the other six power-ups (HEAL 4 -> 5,
+  COIN+MAGNET +200 coins, GEM +100 XP, STAR +250 score, RAPID on).
+- Quit moved to step 123 (96.6 s).
+
+### Automated test results (smoke suite, headless)
+
+- **161 PASS / 0 FAIL** (was 156 / 0; +5 net = the five new
+  shield/power-up checks), run twice — the second run confirms
+  zero FAIL lines. Only benign noise: ALSA no-sound-card +
+  "resources still in use at exit" shutdown note, as before.
+- Throwaway repro scripts (`repro_shield_test.gd/.tscn`) were
+  deleted after use; nothing left in the repo but the fix and
+  the smoke checks.
+
+### Notes / open items
+
+- The Pilot Guide never explains the shield (SURVIVAL page says
+  every hit costs a life, no mention that one charge absorbs one
+  hit), so a single absorbed hit followed by a second hit shortly
+  after can still read as "the shield did nothing". A one-line
+  guide entry is a follow-up, not part of this fix.
+- Observed while reproducing (not fixed, out of scope): an enemy
+  bullet spawned exactly on top of the player can be swallowed
+  — the bullet's own `area_entered` teleports it to (-9999,
+  -9999) before the player's handler runs, so no damage is
+  dealt. Real bullets approach the player in flight and hit
+  normally (proven in the soak); only the spawn-on-top geometry
+  is affected, and it errs toward harmless, not deadly.
+
+## Enemy Fleet & Boss System (2026-12-09) — ENEMY_PLAN.md ✅ COMPLETE
+
+**Completed:** 2026-12-09. Values finalised in `ENEMY_PLAN.md` §10
+BEFORE applying (document-first rule, same as the ship phase).
+No APK built (v8 is a separate worker); no GitHub push (blocked:
+Muse GitHub App install pending on BenCraft-IO).
+
+### What was built
+
+- **Config:** `data/enemies.json` (v1) — roster registry (identity
+  only: names, categories, scene/sprite paths, first waves) + 7 boss
+  defs (base HP, score, sprite, phases with thresholds + attack
+  sets). Gameplay numbers stay in the scenes/classes, never in the
+  JSON. `scripts/enemies/enemy_config.gd` (new `EnemyConfig`) loads
+  and caches it, with a Classic fallback def if the file is missing
+  or broken.
+- **New enemies (7 `EnemyBase` subclasses + scenes):** Raider (HP 2,
+  aimed shot, wave 2), Viper (HP 2, fast, 2-shot burst, wave 3),
+  Marauder (HP 3, aimed 3-spread + sway, wave 5), Phantom (HP 4,
+  hover + 3-round burst, wave 6), Bomber (HP 3, dives to the
+  player's lane, aimed bomb missile, wave 5 — sprite already existed
+  with no implementation), Interceptor (HP 1, speed 170, wave 5),
+  Carrier (HP 10, no direct fire, launches 2 drones / 6 s, wave 8,
+  max 1 active). `EnemyBase` gained a `summon_requested` signal.
+- **Bosses (one class, seven configs):** `Boss.setup(boss_id,
+  boss_index)` applies the def before `add_child` — sprite swap
+  (fallback `boss_a2.png`), HP `(base_hp + 20 × cycle) ×
+  difficulty`, `cycle = boss_index / 7`, per-boss score. Attack
+  library: radial (existing), aimed spread (existing), spiral
+  (radial + 30° rotating offset), aimed stream (rapid aimed orbs),
+  summon (via `summon_requested` → Main → spawner hook). Phases are
+  threshold-driven with tint + named banner + attack change. Order:
+  Classic 60 (w4) → Overlord 80 (w7) → Destroyer 100 (w10) →
+  Void Lord 120 (w13) → Ravager 140 (w16) → Eclipse 160 (w19) →
+  Omega 200, 3 phases (w22); then the order cycles, +20 HP/cycle.
+  Boss escort: 2 + (boss_index % 3) drones once at entry.
+- **Spawner:** wave-weighted pick tables (§10d), 8 formations
+  (line, V, diamond, surround, twin-wing, drone ring, mixed
+  advanced, boss escort) from wave 5 at 25% of spawn ticks,
+  carrier gate (wave 8+, max 1), `spawn_drones_at()` extra-spawn
+  path (summons/escorts/launches bypass wave budget, still capped
+  at 14 active and tracked so waves only clear once they die).
+- **Main:** boss spawn by id (`debug_spawn_boss_by_id`), named
+  warning banners (`!! WARNING — THE OVERLORD !!`), named enraged
+  banners, summon routing, escort spawn, tiered boss award
+  (`GameManager.award_boss_defeat(tier)`: +25%/tier — Classic stays
+  500/50/100, Omega 1250/125/250). HUD boss bar now titled with the
+  boss name (`hud.gd`).
+- **Enemy Database:** 20 entries (was 7) from live config — 10
+  fighters incl. carrier, 7 bosses with per-boss phase detail, 3
+  asteroids. New "Carriers" category. Note updated: Bombers /
+  Interceptors are implemented now; only Elite + the unused art
+  (blue/green/white variants, carrier_02/03, boss minis) are listed
+  as not in the build. Power-up drops: standard 12%, advanced 20%,
+  carrier 50%, boss always.
+- **Sprites:** all 232 staging PNGs copied to
+  `assets/enemies/{fighters,advanced,bosses,drones,carriers,
+  projectiles,effects,destruction,reference}/`; only the §10
+  verified list is wired (7 new enemy sprites + 7 boss sprites).
+  The extraction report
+  (`/tmp/enemy-fleet-staging/ASSET_EXTRACTION_ENEMIES.md`) never
+  appeared, so every wired file was verified directly instead: all
+  230 PNGs RGBA with fully transparent corners, each wired file
+  visually inspected. Reference sheets turned out to be JPEG data
+  with a `.png` extension (Godot's PNG loader rejected them) —
+  renamed to `.jpg`; they import cleanly now and are never shown
+  in-game.
+
+### Automated test results (smoke suite, headless)
+
+- **170 PASS / 0 FAIL** (was 161 / 0; +9 net = the nine new fleet
+  checks), run twice green. New checks: fleet spawn (scaled HP,
+  score, sprites, carrier cap), all 7 bosses by id (HP/name/
+  phases/score/sprite/escort), Omega 3-phase transitions with
+  attack changes + named banners, boss HUD name + phase, tiered
+  Omega award, Classic phase 2, all 7 formations inside the visible
+  rect, summon hook, carrier launch. Step 112 updated to the 20
+  entries. Step 32 now also clears boss escorts (a boss wave only
+  clears once the field is empty). One flake found and fixed during
+  the run: the carrier-launch check used a fixed 4.5 s gate and
+  failed once when headless physics lagged the smoke timer — now a
+  bounded wait to 107.0 s (same pattern as step 22). Only benign
+  noise: "resources still in use at exit", as before.
+- Note: the first smoke run failed at startup on a stale
+  `.godot/global_script_class_cache.cfg` (new `class_name` scripts
+  unregistered) + unimported PNGs; fixed by a headless `--import`
+  pass, which is now part of the flow whenever new scripts/assets
+  are added.
+
+### Notes / open items
+
+- Carrier verdict (§10a): carriers are distinct large hulls, NOT
+  boss variants — the slot stays; only `carrier_01` is wired,
+  carrier_02/03 are future variants.
+- HP formula consequence (per the plan, flagged for Ben): cycle-1
+  Classic is 80 HP — far below cycle-0 Omega's 200 — so the second
+  cycle opens much easier than the first cycle ended. Formula
+  unchanged.
+- NOT wired in v1 (by design, §10f): blue/green/white variants,
+  fragment/clipped detections, carrier_02/03, boss mini/phase
+  sprites, projectile/effect/destruction art (no new pool kinds),
+  animation frames. The orb-drone sprite (`s2_drone_07`) is
+  extracted but summons use the standard Drone — a visual variant
+  is a later cosmetic step.
+- The Pilot Guide shield line (added by the parent during this
+  work) is covered by the existing guide smoke checks; no guide
+  change was made in this phase.
+
+### Enemy Ship Destruction Guide (2026-12-09)
+
+- Every Enemy Database card gained a "HOW TO DESTROY IT" section
+  (all 20 entries: 10 fighters incl. carrier, 7 bosses, 3
+  asteroids). Per card: hits by laser level (no upgrade / current /
+  maxed, every number computed from ProgressionManager's real
+  formula — damage = 1 + laser levels + max(0, ship firepower − 3)
+  — via new `EnemyDatabase.damage_at_laser_level()` /
+  `hits_by_laser_level()` / `laser_max_level()`; max level read from
+  the real `laser_damage` def, max_level 5), what a nova bomb does
+  (320 px radius, 8 s cooldown: destroys a normal enemy/asteroid
+  outright, 10 damage to a boss — e.g. Classic needs 6 bombs), what
+  a ram does (destroys a normal enemy/asteroid, dents a boss for 2,
+  costs the player 1 life either way), "No scripted weakness —
+  sustained fire wins" on non-boss cards (boss cards already state
+  "Weakness: None implemented."), and first-appearance wave (bosses:
+  unlock wave). No value invented; no enemy stat, price or
+  progression value changed. Files: `scripts/enemies/enemy_database.gd`
+  (bomb/ram constants + guide functions), `scripts/ui/screens/enemy_database.gd`
+  (section per card, hits table stored on each entry for the smoke
+  test). Credits untouched.
+- Smoke: 172 PASS / 0 FAIL (was 170 / 0; +2 net = the two new guide
+  checks, step 130; the quit moved to step 131 at 108.0 s). Step 130
+  verifies the per-level hit table matches
+  `EnemyDatabase.hits_to_destroy` at the real damage values for
+  drone / phantom / carrier, Classic's 6 nova bombs, boss phase +
+  weakness text, and that the fixed Back button still returns to the
+  main menu after the guide change. Sample displayed values (smoke
+  save: Aurora, laser Lv 0): Drone HP 1 — Lv 0: 1 hit, Lv 5 maxed:
+  1 hit; Phantom HP 4 — Lv 0: 4 hits, Lv 5: 1 hit; Carrier HP 10 —
+  Lv 0: 10 hits, Lv 5: 2 hits; Classic HP 60 — Lv 0: 60 hits, Lv 5:
+  10 hits, 6 nova bombs.
+- Not shown because it is not in config: a maxed-laser column is
+  omitted (with a note) if the `laser_damage` def ever loses its max
+  level; boss hit counts are base HP only — in-game boss HP is
+  (base + 20/cycle) × difficulty, as the boss card already states.
+
+### Power-Ups: Shield Re-Verification, Magnet Attraction, LIFE, ROCKET / ATOM / WEAPON, Multi-Shot, Power-Up Database (2026-12-09)
+
+Ben tested the v7 APK and reported SHIELD and MAGNET still broken, and asked for a LIFE power-up. All work below was reproduced and verified headlessly on the live Main scene (real area collisions, no direct take_hit calls for the hit tests) plus the full smoke suite. No APK was built; everything folds into the next full build (v8). No GitHub push.
+
+- SHIELD re-verified, both hit types, in normal play: after a real SHIELD pickup, a real approaching enemy bullet is ABSORBED (lives stay 5, charge consumed) and a real drone ram is ABSORBED (same). Also absorbed: a bullet spawned on top of the player, an enemy missile bullet, an asteroid, and a boss ram (boss HP 60→58 from the 2-damage ram dent). Shield collected during the 0.9 s respawn hide survives finish_respawn and absorbs the next hit. No second damage path was found — every damage path funnels through PlayerShip.take_hit(); the power-up type mapping is correct; no _apply_loadout caller resets charges except run-start/respawn (which preserves them). Honest caveat: v7 was built after the respawn-wipe fix, yet Ben still sees failures on device, and no headless repro of an on-device failure was found — the mechanic is proven sound headlessly; the on-device report stands unresolved and needs a device-side look, not another headless guess.
+- MAGNET replaced, not tuned: the shipped +150-coin bonus was never the magnet effect. Now, for 8 s (MAGNET_DURATION, matching RAPID), every pickup within 320 px (MAGNET_RADIUS — a quarter of the ~1280 px logical playfield) is pulled toward the ship at 420 px/s and collected on contact. Verified: a COIN at 250 px is pulled in and collected (+50 coins); a COIN at 500 px only falls (distance 502→501, not closed). Constants live in scripts/gameplay/powerup.gd (no config file exists for power-ups; none was invented).
+- LIFE (new): a red heart (ui_heart.png, cut from the icon sheet's UI Elements panel) grants +1 extra life. Runs start at 5 lives (new GameManager.STARTING_LIVES) and the cap is now 7 (MAX_LIVES 5→7). HEAL restores a life up to 7; at max lives HEAL and LIFE both pay +100 score instead. HUD hearts display up to 7 (LivesDisplay.max_lives reads GameManager.MAX_LIVES). Pilot Guide SURVIVAL page: "You have 5 lives… A life power-up adds an extra life, up to 7 total… Lose all your lives and it is Game Over."
+- Icons: source sheet ~/workspace/user/files/1025_22_dori.jpg (469×264, ~31 KB) copied to assets/powerups/reference/powerups-icon-sheet.jpg (md5-verified identical; original untouched). All 12 power-up icons are clean transparent 96×96 PNGs in assets/powerups/sheet/ (flood-fill background removal, 2 px feather, trim, pad square, LANCZOS; visually verified on a checker contact sheet). Wired: gold coin→COIN, blue gem→GEM, green cross→HEAL, blue shield→SHIELD, yellow lightning→RAPID, red/blue magnet→MAGNET, yellow star→STAR, red heart→LIFE, rocket→ROCKET, purple atom→ATOM, chevrons green/blue/cyan→WEAPON tiers, three-bolt cut→MULTI (see below). Old assets/powerups/powerup_*.png files kept on disk, no longer wired. UI Elements panel also extracted (ui_heart, ui_shield, bar strips, counters): ui_heart is the LIFE icon; ui_shield and the bars were deliberately left unused — the HUD draws hearts as shapes, the shield display is a text label, and the XP bar is a ProgressBar, so swapping textures in would have been churn for no gain.
+- ROCKET → MISSILE STRIKE: one homing missile per pickup, fired on collection (one-use, no cooldown — the pickup itself is the cost; Ben allowed a short cooldown instead, one-use is the cleaner fit). New scripts/gameplay/homing_missile.gd + scenes/projectiles/homing_missile.tscn (class_name HomingMissile, Area2D on the player-bullet layer 4, mask 82 Enemy/Asteroid/Boss, same take_hit contract as player bolts). SPEED 520 px/s, TURN_RATE 6.0 rad/s (a target 90° off takes ~0.26 s to line up — a visible curve), DAMAGE 10, MAX_LIFETIME 3.0 s. Retargets the nearest live enemy/asteroid every frame; sprite is the sheet rocket at scale 0.5 with rotation direction.angle() + PI/4 (icon nose points up-right); orange impact burst on hit. 10 damage kills any normal enemy and dents a boss for exactly 10, never a kill by itself. Verified headlessly: turns toward a side drone (direction.x 0.29→0.73) and kills it; boss HP 60→50 (58→48 in the repro, see the auto-fire note below).
+- PURPLE ATOM → NOVA BOMB: connects to the EXISTING bomb system, not a second screen-clear. Main._detonate_nova_bomb(radius, ring_color, use_cooldown) is now one implementation: the manual BOMB button calls it with 320 px, cyan ring, cooldown enforced/set (8 s); the atom calls detonate_atom_bomb() with radius = the visible-rect diagonal (~1810 px measured), purple ring, no cooldown check and no cooldown set (a pickup bonus, not the ability — the tension is documented in code). Both clear enemy bullets, destroy normal enemies/asteroids in radius via take_hit(999), and deal exactly 10 to a boss (cap, never auto-kill). Verified: 2 drones + 1 asteroid gone, bullets 2→0, boss HP 60→50, manual cooldown untouched (0.0).
+- UP ARROWS → WEAPON UPGRADE: run-scoped +1 weapon level (PlayerShip.run_weapon_bonus / get_run_weapon_damage()), never written to the save/shop. Total (shop laser level + run bonus) caps at the laser max_level 5 from data/upgrades.json; at the cap the pickup pays +250 score (WEAPON_MAX_SCORE, same value as a STAR). Arrow colour shows the tier the pickup will grant TO: green levels 1–2, blue 3–4, cyan 5 (chosen at drop from the live run level, refreshed every 0.5 s while falling). Independent from Multi-Shot (arrows = damage, Multi-Shot = gun positions). Verified: base damage 1, bonus 0→1, run damage 2; at-cap conversion +250; fresh run resets bonus to 0.
+- MULTI-SHOT (new, Ben's correction is binding: the six v7 ships stay EXACTLY as they are — sprite, movement, idle/shooting animation, all effects unchanged; nothing in this work touches the ships): a collectible power-up, permanent for the run, NO timer. Player starts at 1 gun; each pickup +1 gun, max 4. Offsets (PlayerShip.GUN_OFFSETS): L1 [0], L2 [−16, +16], L3 [−30, 0, +30], L4 [−34, −12, +12, +34] px. try_shoot() emits one shoot_requested per gun offset (muzzle y −36), so Main spawns one projectile per gun through the normal bullet path — same interval, same damage per bullet, same collision, no split damage, no duplicate damage events. Resets to 1 gun only on a fresh run / run reset (reset_player with fresh_run=true); pause/resume/menus do not touch it. At max (4 guns) further pickups pay +250 score (MULTI_MAX_SCORE). HUD: a "GUN n/4" label in the left top-bar column (amber at 4, cyan otherwise) plus a "MULTI-SHOT LVL n" banner for 1.5 s on pickup (existing banner system, no new player animation). Icon: the three-bolt cut (cyan/red/purple) from the player-ship sheet 1017_18_myjp.png Weapon Effects panel — the ship extraction report states the Power-Up Icons and Weapon Effects strips were deliberately not extracted, so one was cut from that panel (crop (744, 826)–(834, 898), flood-fill, 96×96, visually verified clean); no ship sprite was modified. Verified headlessly per level: volleys fire exactly 1/2/3/4 bullets at the exact offsets; a 4-gun volley kills a drone in the centre gun's path; HUD shows "GUN 4/4"; pause/resume keeps gun level 4; at max +250 score, no 5th gun; fresh run resets to 1 gun.
+- POWER-UP DATABASE (new): scripts/ui/screens/powerup_database.gd + scenes/ui/powerup_database.tscn, registered in ui_manager.gd (STACK_SCREENS += "powerup_database"), button "POWER-UP DATABASE" in main_menu.gd after ENEMY DATABASE. Same style as the Enemy Database (fixed upper-left Back button, touch-drag scrolling, rebuilds on show, scroll resets). All 12 entries built from Powerup.get_database_entries() — real values only (durations, radius, caps, rewards, HomingMissile.DAMAGE, EnemyDatabase.BOMB_DAMAGE_BOSS/BOMB_COOLDOWN_S, laser max); the intro states the real drop chances from Main._try_powerup_drop (drone 10%, weaver/raider/viper 12%, gunner/marauder/phantom/bomber/interceptor 20%, carrier 50%, boss 100%).
+- Two findings from this work, for the record: (a) A "Can't change this state while flushing queries" error fired at every missile launch. Cause: Main.launch_missile_strike added the missile Area2D to the tree during the physics flush (power-up collection). First fix (deferring only launch()) did not remove it; the add_child itself was the trigger. Fixed by deferring both add_child and launch (call_deferred, in order, one idle frame later) and setting monitorable=false in homing_missile.tscn (monitoring was already false; the default monitorable=true also registers on entry). The repro and smoke are now error-free on this path. (b) The earlier unexplained boss −2 (HP 60→58 before the missile): explained — the player's own auto-fire bullets dent the hovering boss for 1 damage each while it sways. Not a bug. (c) The missile-vs-boss smoke check flaked twice before passing: the boss entry also spawns escort drones (Main._spawn_boss → _spawner.spawn_boss_escort, 2 drones for boss index 0), and the missile homes to the NEAREST enemy — an escort at (570, 580) ate the missile (10 damage, drone HP 2) while the boss sat at 750 px. That is the specified behaviour ("toward nearby enemies", CAN damage bosses — it does, on a clean field: repro boss HP 58→48, smoke 60→50), not a missile bug; the smoke test now clears non-boss enemies right before the ROCKET drop so the boss is the only target. Boss-priority targeting would be a design change for Ben to request.
+- Hull plating interaction (NOT changed, for Ben to decide): data/upgrades.json hull_plating still promises "+1 max hull per level. Survive one more hit." but ProgressionManager.get_bonus_lives() does not feed lives — get_starting_lives() returns 5 always. The LIFE cap change (5→7) does not fix that; hull_plating and the lives rule were left untouched per the brief.
+- Smoke: 197 PASS / 0 FAIL (was 172 / 0 after the enemy guide; +25 net). Steps 97–98 updated to the 7 cap (three add_life calls 4→7, fourth refused; HEAL at 7 pays +100; game-over loop 7 lives); steps 121–122 sweep updated (MAGNET no longer +150 coins — coins +50 COIN only, plus is_magnet_active()); steps 131–154 replaced the quit at 108.0 s (quit now at 126.4 s): 131–133 real shield + real approaching bullet absorbed; 134–135 real drone ram absorbed; 135–137 magnet near/far coin; 137–140 LIFE 5→6, at cap +100, HEAL 6→7; 140–142 missile turns toward a drone and kills it; 142–144 missile vs boss −10 (field cleared of escort drones first); 144–145 atom screen clear + boss −10 + cooldown untouched; 145–147 weapon +1 then at-cap +250; 147–148 run reset (bonus 0, gun 1); 148–152 Multi-Shot levels 2/3/4 (volley counts + exact offsets), HUD "GUN 4/4", pause/resume retention, at-max +250, fresh-run reset; 152–153 Power-up Database 12 entries + effect texts + Back to main menu. Repro (throwaway repro_powerups.gd/.tscn, deleted after use) passed all scenarios S0–S13 with zero ERROR lines.
+- Files touched: scripts/managers/game_manager.gd (STARTING_LIVES 5, MAX_LIVES 7), scripts/gameplay/player.gd (magnet timer, run_weapon_bonus, Multi-Shot gun_level/offsets, try_shoot per-gun), scripts/gameplay/powerup.gd (12 types, sheet textures, magnet attraction, LIFE/ROCKET/ATOM/WEAPON/MULTI effects, get_database_entries()), scripts/gameplay/homing_missile.gd + scenes/projectiles/homing_missile.tscn (new), scripts/main.gd (missile launch, nova-bomb parameterisation, smoke steps 97–98/121–122/131–154, _smoke_fire_volley helper), scripts/ui/hud.gd (7 hearts, GUN label), scripts/ui/screens/pilot_guide.gd (SURVIVAL life line), scripts/ui/screens/powerup_database.gd + scenes/ui/powerup_database.tscn (new), scripts/ui/ui_manager.gd (registration), scripts/ui/screens/main_menu.gd (database button), scripts/enemies/enemy_database.gd (comment only), assets/powerups/reference/powerups-icon-sheet.jpg + assets/powerups/sheet/*.png (new icons incl. multishot.png; old powerup_*.png kept, unwired). NO ship sprite/animation file was modified (0 files under assets/ships/ changed after the v7 ship integration); no APK built; no push.
+
+### Ads Module — FINAL design (2026-12-09, voice call, "final build")
+
+Ben settled this on the voice call (~13:13–13:19): developer-only remote switch, no player toggle, no forced ads, rewarded only on tap. This REPLACES the earlier brief's player-facing Settings toggle (deleted from the design — no such toggle exists anywhere in the code) and the earlier "revive/continue mid-level" flow (replaced by retry-from-level-start). Built after the power-up / destruction-guide work (gate /tmp/ads-queue-ready.txt). No APK built; everything folds into the next full build (v8). No GitHub push.
+
+- PLUGIN (verified 2026-12-09, not installed, not invented): **godot-sdk-integrations/godot-admob** (MIT, AssetLib "Admob", successor of the archived cengiz-pz/godot-android-admob-plugin, moved 2025-04-27). Unified GDScript interface for Google Mobile Ads on Android+iOS; all formats incl. Rewarded (`load_rewarded_ad()` / `show_rewarded_ad(ad_id)`, signal `rewarded_ad_user_earned_reward`); mediation support for up to 15 additional networks. **Godot 4.3 compatibility: use the ARCHIVED cengiz-pz releases that state "tested against and supports Godot version 4.3" (addon interface v1)** — the current godot-admob releases target Godot 4.5.1 / 4.6 / 4.7, so do NOT install latest on this 4.3 project. Exact 4.3 release tag number could not be confirmed from the fetched releases page (GitHub API returned 403 when asked for the tag list) — pick the newest cengiz-pz release whose notes say 4.3. Alternatives checked and REJECTED for 4.3: poingstudios/godot-admob-plugin (needs Godot 4.5+), dcryptoniun/Godot-AdMob-Android-Plugin (demo needs 4.4+). TEST ad unit IDs only (Google's public test IDs, verified against Google's AdMob docs): rewarded `ca-app-pub-3940256099942544/5224354917`, interstitial `ca-app-pub-3940256099942544/1033173712`, test app ID `ca-app-pub-3940256099942544~3347511713`. NEVER a real ID in the code — real IDs go in remote_config.json `ad_units` (Ben pastes them after creating his AdMob account).
+- MODULE (game never talks to a network directly): `scripts/systems/ads_manager.gd` (autoload `AdsManager`, registered in project.godot after AudioManager) is the one interface. Networks live behind adapters with one shared interface (four signals + load/show methods): `scripts/systems/adapters/fake_ad_adapter.gd` (FakeAdAdapter — headless/test stand-in, completes synchronously as a full view, with `close_without_reward_next` / `fail_next` test flags) and `scripts/systems/adapters/admob_adapter.gd` (AdMobAdapter — wraps the plugin's `Admob` node, duck-typed via `has_method`/`has_signal` so the game compiles and plays ad-free with the plugin NOT installed; Main binds it with `AdsManager.bind_admob_node($Admob)` only when an Admob node exists in the Main scene). No `addons/admob` exists in the repo and no Admob node is in main.tscn — **installing the 4.3 plugin is a remaining build step** (AssetLib → enable in Project Settings → Plugins → add Admob node to Main → debug IDs = TEST IDs, `is_real` = false). At install time, VERIFY the method/signal names in admob_adapter.gd against the installed 4.3 release — the new plugin renamed signals to carry AdInfo objects and the archived 4.3 line may differ in detail; fix names THERE only, never in AdsManager or the game.
+- REMOTE CONFIG — Ben's switch. File: `remote_config.json` at the REPO ROOT (bundled copy ships in the game; the live copy is the same file in the GitHub repo). The game fetches it at startup from `AdsManager.REMOTE_CONFIG_URL` = `https://raw.githubusercontent.com/BenCraft-IO/galaxy-striker/main/remote_config.json`. **TO CONFIRM: the game repo is not on GitHub yet (no push — blocked until Ben installs the Muse GitHub App), so that URL is the EXPECTED raw URL for BenCraft-IO/galaxy-striker once pushed; verify owner/repo at push time.** Until the fetch succeeds, the bundled file + the local cache (`user://ads_remote_cache.json`) are used; a failed fetch (offline, or 404 before the first push) is harmless and ads stay off. **What Ben edits (flag names):** `ads_enabled` (bool, default false — the ONLY ads switch; NO player toggle exists), `interstitial_daily_cap` (int, default 3, clamped 0–10), `rewarded_coins` (int, default 100), `ad_coins_value` (int, default 1000, clamped 100–10000), `affiliate_enabled` (bool, default false), `promos` (array), `ad_units` (`rewarded` / `interstitial` real IDs, empty = TEST IDs). When OFF: no ads anywhere, no ad rewards, everything coins-only, no redirects, no penalty, progress intact. Offline: last-known cached value, default OFF, game fully playable.
+- REWARDED ADS (player-initiated only, never counted against the daily cap; reward granted ONLY in the adapter's earned handler — an early close or failed load discards the pending reward and grants nothing):
+  - EXTRA LIFE: game-over screen button "WATCH AD: +1 LIFE & RETRY LEVEL N" → `Main.retry_level_with_extra_life(wave)` → `start_game(wave, bonus_lives=1)` — the lost level restarts FROM ITS BEGINNING with STARTING_LIVES + 1 = 6 lives (capped at MAX_LIVES 7), fresh score 0. Never a mid-level continue.
+  - EXTRA COINS: game-over button "WATCH AD: +N COINS" → coins banked straight to the save (`AdsManager._grant_banked_coins`, default +100 per ad).
+  - UNLOCKS VIA ADS: ship-select cards for locked ships gain an "UNLOCK WITH ADS • N LEFT" button beside BUY (shown only when a rewarded ad can actually be shown). Conversion rule: `ads_needed = ceil(coin_price / ad_coins_value)`, 1 ad = 1000 coins of unlock value by default (remote-config value, so Ben can tune it) — 5000-coin ship = 5 ads, 12000 = 12 ads. Progress persists across sessions (`user://ads_unlock_progress.json`); at the target the ship unlocks free via new `ProgressionManager.unlock_ship_free()` (0 coins spent, same validation as purchase). Coins path is untouched — a player with the coins can still just pay. Skins/themes: `ProgressionManager.unlock_skin_free()` exists at manager level and AdsManager handles `item_type "skin"`, but NO skin/theme shop UI exists yet, so no ad-unlock button can appear for them until Ben adds those shop entries.
+- DAILY CAP (automatic interstitials): `interstitial_daily_cap` in the remote config, default 3/day (Ben's range was 2/3/5 — he did not pick, so 3). `Main._on_player_died()` calls `AdsManager.try_show_interstitial()` — the game-over screen is the ONE place an automatic interstitial may appear, never mid-gameplay. Count + date persist in `user://ads_daily.json`, reset on date rollover; rewarded ads never touch the count. Ads off / offline / cap reached = silent no-op.
+- AFFILIATE / HOUSE-AD SLOT: separate remote toggle `affiliate_enabled` (default OFF), independent of `ads_enabled`. Promos render as cards on the MAIN MENU only (game-over slot is a later reuse of the same helper, not built yet): title + optional `res://` image + OPEN button → `OS.shell_open(link)`. Config shape (in `remote_config.json` → `promos`): `{"title": "KACER SHOHOR — Bangla quotes, every night", "image": "", "link": "https://www.instagram.com/kacershohorofficial"}` — title required, link must be `https://`, image is a `res://` texture path or `""` (remote image URLs are NOT fetched — cards stay offline-safe). No affiliate network is integrated (Ben has no affiliate account). The menu rebuilds when the promo count changes after the fetch lands, so cards appear/disappear without a restart.
+- MEDIATION PLAN (design, not code — AdMob is the only network wired): AdsManager owns the policy (remote switch, cap, rewards, offline) and adapters own the network. A new network joins as one adapter file implementing `is_available / is_rewarded_ready / is_interstitial_ready / load_rewarded / show_rewarded / load_interstitial / show_interstitial` + the four signals — the game code never changes. Join order when Ben wants more (all via AdMob mediation in the AdMob dashboard, where networks compete per impression): Unity LevelPlay, AppLovin MAX, ironSource, Vungle, Pangle, Mintegral, Chartboost. Each needs its own mediation adapter + dashboard setup; none is installed now. (This answers Ben's "can we get all" — yes, via mediation, AdMob first.)
+- RULES KEPT: no ads interrupt gameplay; rewarded only on tap; offline-first (buttons hidden gracefully when offline — `can_show_rewarded()` is false without a successful fetch); no changes to ships, enemies, power-ups, lives, shields, save data schema, or player animations (only additive: `start_game(bonus_lives)` parameter defaults to 0; `ProgressionManager` gained two free-unlock methods; the player save file is never restructured for ads — ads bookkeeping lives in its own `user://ads_*.json` files). No player-facing ads toggle was added (final spec forbids it).
+- ADMOB SETUP BEN MUST DO HIMSELF (not done by Muse — no account was created): 1) Create an AdMob account at admob.google.com. 2) Register the app with package ID `com.progben.galaxystriker` (note: export_presets.cfg still calls this a PLACEHOLDER — confirm it is final before registering, it can never change after publishing). 3) Create a rewarded ad unit (and an interstitial ad unit) for the app. 4) Paste the real ad unit IDs into `remote_config.json` → `ad_units` → `rewarded` / `interstitial` in GitHub (no app update needed — the game fetches them). 5) Payment/bank setup in AdMob (payments profile, bank account, tax info) before any payout. 6) Install the Godot 4.3 AdMob plugin (see above) and flip `ads_enabled` to true in GitHub when ready to earn. Until then the game ships with TEST IDs and ads OFF.
+- GOTCHA (2026-12-09, headless run): the first smoke run failed to load with "Could not find type AdMobAdapter / FakeAdAdapter" — new `class_name` scripts are invisible until `.godot/global_script_class_cache.cfg` is regenerated. Fixed by running the headless editor once (`Godot --headless --editor --quit --path .`); the cache now lists both adapters. Any future worker adding a `class_name` must re-run that editor import or the headless build will fail the same way. (The editor log also showed a `Failed loading resource: res://scenes/ui/game_over.tscn` parse error during that import run — the game-over screen works fine in the smoke run, so it looks like an editor-import quirk, not a broken scene; not investigated further.)
+- PRE-EXISTING, NOT ADS: this smoke run prints the "Can't change this state while flushing queries" ERROR twice (log lines ~279/284, carrier summon/drone-launch steps ~125–130, before any ads test mode is enabled). The ads work touches none of that code (spawner/carrier/enemy untouched); the missile-launch instance of this error was fixed in the power-ups work and stays fixed. Left as-is for the parent to triage — it is not an ads regression.
+- Smoke: **207 PASS / 0 FAIL** (was 197 / 0; +10 net = the ten new ads checks, steps 155–163; quit moved to 130.0 s). 155: ads OFF by default (no rewarded/interstitial, no WATCH AD buttons on game over) + malformed remote config rejected (bad types/values → safe defaults, no crash). 156: ads ON in test mode (rewarded available, life + coins buttons shown) + affiliate promo card on the main menu. 157: rewarded coins +100 banked only after completion. 158: early close and failed load grant no coins. 159: interstitial cap — 3 shown, 4th blocked, count resets on a new day (date-rollover injected via test hook). 160: unlock conversion (5000 = 5 ads, 12000 = 12, 800 = 1), 1 ad toward NYX is progress only, 5 ads unlocked VULCAN, 0 coins spent. 161: extra-life ad — level 3 lost → restarted at level 3 from the beginning with 6 lives, score 0. 162: offline hiding — no WATCH AD buttons, no ads available, game still PLAYING. The fake adapter completes synchronously (the real plugin is async; AdsManager handles both — the pending reward is stored BEFORE show, granted only on the earned signal). Test config is never persisted to the cache (smoke passes `persist_cache=false`) and the suite ends by resetting the daily count, unlock progress and remote config to defaults.
+- Files touched: `remote_config.json` (new, repo root), `scripts/systems/ads_manager.gd` (new, autoload), `scripts/systems/adapters/fake_ad_adapter.gd` (new), `scripts/systems/adapters/admob_adapter.gd` (new), `scripts/managers/progression_manager.gd` (`unlock_ship_free`, `unlock_skin_free`), `scripts/ui/screens/game_over_screen.gd` (two WATCH AD buttons + status), `scripts/ui/screens/main_menu.gd` (promo cards + rebuild-on-promo-change), `scripts/ui/screens/ship_select.gd` (UNLOCK WITH ADS buttons + reward handlers), `scripts/main.gd` (AdsManager wiring + remote fetch at startup, `start_game(start_wave, bonus_lives)`, `retry_level_with_extra_life`, interstitial on game over, smoke steps 155–163), `project.godot` (AdsManager autoload). No APK built; no push. No ship/enemy/power-up/save file was modified beyond the two additive unlock methods.
+- NEEDS THE APK / DEVICE (not verifiable headlessly): the real AdMob plugin installed + a real rewarded ad actually playing on Android (test IDs first), the remote-config fetch against the REAL GitHub URL once the repo is pushed (the URL is still to-confirm), promo links opening on a phone, and the interstitial actually appearing at game over on device. Headless-verified: everything above — config parsing/validation, both-switches-equivalent (remote-only) gating, daily cap + rollover, offline hiding, rewarded-only-after-completion, unlock math + free unlock, and the retry-from-level-start flow.

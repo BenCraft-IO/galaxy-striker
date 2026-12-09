@@ -15,7 +15,7 @@ config/description="Galaxy Striker — a neon sci-fi 2D arcade space shooter for
 config/quit_on_go_back=false
 run/main_scene="res://scenes/main/main.tscn"
 config/features=PackedStringArray("4.3", "Mobile")
-config/icon="res://icon.svg"
+config/icon="res://icon.png"
 
 [autoload]
 
@@ -23,6 +23,7 @@ GameManager="*res://scripts/managers/game_manager.gd"
 SaveManager="*res://scripts/managers/save_manager.gd"
 ProgressionManager="*res://scripts/managers/progression_manager.gd"
 AudioManager="*res://scripts/managers/audio_manager.gd"
+AdsManager="*res://scripts/systems/ads_manager.gd"
 
 [display]
 

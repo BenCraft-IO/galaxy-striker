@@ -1,0 +1,22 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/homing_missile.gd" id="1_missile"]
+[ext_resource type="Texture2D" path="res://assets/powerups/sheet/rocket.png" id="2_rocket"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_missile"]
+radius = 12.0
+
+[node name="HomingMissile" type="Area2D"]
+collision_layer = 4
+collision_mask = 82
+visible = false
+monitoring = false
+monitorable = false
+script = ExtResource("1_missile")
+
+[node name="MissileSprite" type="Sprite2D" parent="."]
+texture = ExtResource("2_rocket")
+scale = Vector2(0.5, 0.5)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_missile")

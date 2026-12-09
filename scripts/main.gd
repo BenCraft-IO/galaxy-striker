@@ -29,6 +29,14 @@ const ENEMY_BULLET_SCENE: PackedScene = preload("res://scenes/projectiles/enemy_
 const DRONE_SCENE: PackedScene = preload("res://scenes/enemies/drone.tscn")
 const WEAVER_SCENE: PackedScene = preload("res://scenes/enemies/weaver.tscn")
 const GUNNER_SCENE: PackedScene = preload("res://scenes/enemies/gunner.tscn")
+# Enemy Fleet (2026-12-09): new roster scenes.
+const RAIDER_SCENE: PackedScene = preload("res://scenes/enemies/raider.tscn")
+const VIPER_SCENE: PackedScene = preload("res://scenes/enemies/viper.tscn")
+const MARAUDER_SCENE: PackedScene = preload("res://scenes/enemies/marauder.tscn")
+const PHANTOM_SCENE: PackedScene = preload("res://scenes/enemies/phantom.tscn")
+const BOMBER_SCENE: PackedScene = preload("res://scenes/enemies/bomber.tscn")
+const INTERCEPTOR_SCENE: PackedScene = preload("res://scenes/enemies/interceptor.tscn")
+const CARRIER_SCENE: PackedScene = preload("res://scenes/enemies/carrier.tscn")
 const ASTEROID_SCENE: PackedScene = preload("res://scenes/enemies/asteroid.tscn")
 const BOSS_SCENE: PackedScene = preload("res://scenes/bosses/boss.tscn")
 const IMPACT_EFFECT_SCENE: PackedScene = preload("res://scenes/effects/impact_effect.tscn")
@@ -62,6 +70,11 @@ const DAMAGE_NUMBER_POOL_SIZE: int = 8
 const DAMAGE_NUMBER_POOL_MAX: int = 32
 const SPECIAL_COOLDOWN: float = 8.0
 const BOMB_SHOCKWAVE_RADIUS: float = 320.0
+## Nova-bomb boss damage (2026-12-09): the CAP for every bomb — the
+## manual bomb and the ATOM pickup both deal exactly this to a boss,
+## never more, so no bomb can ever auto-kill one (Classic has 60 HP).
+const BOMB_DAMAGE_BOSS: int = 10
+const HOMING_MISSILE_SCENE: PackedScene = preload("res://scenes/projectiles/homing_missile.tscn")
 const SHAKE_DECAY: float = 1.6
 const SHAKE_MAX_OFFSET: float = 18.0
 
@@ -114,6 +127,19 @@ var _shots_dir: String = "res://screenshots"
 var _smoke_active: bool = false
 var _smoke_timer: float = 0.0
 var _smoke_step: int = 0
+## Deferred settings-slider assert (step 103 -> 104): the horizontal
+## drag is fed via parse_input_event (async — processed next frame),
+## so the slider value is only asserted in the following step.
+var _smoke_slider_pending: bool = false
+var _smoke_slider_after: float = 0.0
+var _smoke_ship_shown: bool = false
+var _smoke_scroll_pending: bool = false
+## Rolling fixed-Back check (step 109): index into the screen list
+## and the timer value when the current screen was shown, so each
+## screen gets a frame to lay out before its rects are read.
+var _smoke_back_idx: int = -1
+var _smoke_back_shown_at: float = 0.0
+var _smoke_back_ok: bool = true
 var _smoke_pos0: Vector2 = Vector2.ZERO
 var _smoke_joy_pos0: Vector2 = Vector2.ZERO  # floating-joystick drag check
 var _smoke_bullet: PlayerBullet = null
@@ -148,6 +174,23 @@ var _smoke_gunner2: EnemyBase = null
 # that needs a before-value across steps.
 var _smoke_life_score0: int = 0
 var _smoke_life_enemies0: int = 0
+# Shield regression state (steps 115 -> 122): before-values for the
+# other-power-up sweep (step 121 -> 122).
+var _smoke_shield_coins0: int = 0
+var _smoke_shield_xp0: int = 0
+var _smoke_shield_score0: int = 0
+# Power-up regression state (steps 131 -> 147): before-values for the
+# magnet / LIFE / rocket / atom / weapon / multi-shot checks.
+var _smoke_pu_mag_coins0: int = 0
+var _smoke_pu_mag_far0: float = 0.0
+var _smoke_pu_far_coin: Powerup = null
+var _smoke_pu_score0: int = 0
+var _smoke_pu_boss_hp0: int = 0
+var _smoke_pu_base_dmg: int = 0
+
+# Ads smoke state (2026-12-09): banked coins before the rewarded
+# grant, so the grant is measured against a known baseline.
+var _smoke_ads_coins0: int = 0
 
 # Phase 8 performance probe (run with `-- --perf`): heavy wave + boss
 # with the real spawner, sampling fps / node counts / rendering info.
@@ -192,7 +235,7 @@ func _ready() -> void:
 	_damage_number_pool.setup(DAMAGE_NUMBER_SCENE, DAMAGE_NUMBER_POOL_SIZE, DAMAGE_NUMBER_POOL_MAX)
 	_spawner = Spawner.new()
 	add_child(_spawner)
-	_spawner.setup({"drone": DRONE_SCENE, "weaver": WEAVER_SCENE, "gunner": GUNNER_SCENE}, ASTEROID_SCENE, self)
+	_spawner.setup({"drone": DRONE_SCENE, "weaver": WEAVER_SCENE, "gunner": GUNNER_SCENE, "raider": RAIDER_SCENE, "viper": VIPER_SCENE, "marauder": MARAUDER_SCENE, "phantom": PHANTOM_SCENE, "bomber": BOMBER_SCENE, "interceptor": INTERCEPTOR_SCENE, "carrier": CARRIER_SCENE}, ASTEROID_SCENE, self)
 	_spawner.enemy_spawned.connect(_on_enemy_spawned)
 	_spawner.asteroid_spawned.connect(_on_asteroid_spawned)
 	_spawner.request_boss.connect(_on_boss_requested)
@@ -204,6 +247,7 @@ func _ready() -> void:
 	ui_manager.restart_requested.connect(_on_ui_restart_requested)
 	ui_manager.quit_to_menu_requested.connect(_on_ui_quit_to_menu_requested)
 	ui_manager.continue_requested.connect(_on_ui_continue_requested)
+	AdsManager.reward_granted.connect(_on_ads_reward_granted)
 	ui_manager.hud.pause_requested.connect(pause_game)
 	GameManager.lives_changed.connect(_on_lives_changed)
 	GameManager.score_changed.connect(_on_score_changed)
@@ -235,6 +279,21 @@ func _ready() -> void:
 				_shots_dir = arg.trim_prefix("--shots-dir=")
 		print("[Shots] Screenshot mode enabled (saving to %s)." % _shots_dir)
 		DirAccess.make_dir_recursive_absolute(_shots_dir)
+	# First-launch Pilot Guide (Job 2): the smoke / screenshot
+	# runs must never be interrupted by the first-launch popup
+	# (the guide steps test that path explicitly instead).
+	if _smoke_active or _shots_active:
+		ui_manager.suppress_first_launch_guide = true
+	# Ads (2026-12-09): bind the real AdMob plugin node when the
+	# Main scene has one (absent until Ben installs the 4.3 plugin —
+	# AdMobAdapter reports unavailable and the game plays ad-free),
+	# then fetch the remote config (skipped in smoke mode — the suite
+	# drives the config directly so it never depends on the network).
+	var admob_node := get_node_or_null("Admob")
+	if admob_node != null:
+		AdsManager.bind_admob_node(admob_node)
+	if not _smoke_active:
+		AdsManager.fetch_remote_config()
 
 
 ## Load the saved settings into the managers at boot (and whenever the
@@ -383,7 +442,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_handle_back()
 
 
-func start_game(start_wave: int = 1) -> void:
+func start_game(start_wave: int = 1, bonus_lives: int = 0) -> void:
 	if GameManager.state == GameManager.State.PLAYING:
 		return
 	# Defence in depth (2026-12-08, UI workstream): a run must never
@@ -391,6 +450,13 @@ func start_game(start_wave: int = 1) -> void:
 	# fresh run clears it here.
 	get_tree().paused = false
 	GameManager.reset_run()
+	# Ads extra-life retry (2026-12-09): a rewarded extra life
+	# restarts the lost level with STARTING_LIVES + bonus_lives
+	# (capped at MAX_LIVES) — a fresh run at that wave, never a
+	# mid-level continue. bonus_lives is 0 for every normal start.
+	if bonus_lives > 0:
+		GameManager.lives = mini(GameManager.MAX_LIVES, GameManager.STARTING_LIVES + bonus_lives)
+		GameManager.lives_changed.emit(GameManager.lives)
 	GameManager.set_state(GameManager.State.PLAYING)
 	_player_bullet_pool.release_all()
 	_enemy_bullet_pool.release_all()
@@ -526,7 +592,33 @@ func _on_player_died() -> void:
 	AudioManager.start_menu_music()
 	_set_touch_controls_visible(false)
 	ui_manager.show_game_over(GameManager.score, best, GameManager.coins, GameManager.wave, GameManager.run_kills + GameManager.run_boss_kills)
+	# Ads (2026-12-09): the game-over screen is a natural break —
+	# the ONE place an automatic interstitial may appear, capped per
+	# day inside AdsManager. Ads off / offline / cap reached is a
+	# silent no-op; the player never sees anything unsolicited.
+	AdsManager.try_show_interstitial()
 	print("[Main] Game over. Score: %d (best %d), coins %d, wave %d, kills %d." % [GameManager.score, best, GameManager.coins, GameManager.wave, GameManager.run_kills + GameManager.run_boss_kills])
+
+
+## Ads reward handoff (2026-12-09): AdsManager grants coins and
+## unlock progress itself and only hands the extra-life reward here,
+## because only Main can restart a level. The retry is always from
+## the lost level's BEGINNING, with +1 life — never mid-level.
+func retry_level_with_extra_life(wave: int) -> void:
+	if GameManager.state != GameManager.State.GAME_OVER:
+		return
+	if wave < 1:
+		return
+	print("[Main] Ad reward: retry level %d from the start with +1 life." % wave)
+	start_game(wave, 1)
+
+
+func _on_ads_reward_granted(kind: String, payload: Dictionary) -> void:
+	match kind:
+		"extra_life":
+			retry_level_with_extra_life(int(payload.get("wave", 1)))
+		"coins", "unlock":
+			show_banner(str(payload.get("message", "AD REWARD")), 3.0)
 
 
 ## Life system (2026-12-08): a non-fatal hit costs one life and the
@@ -640,8 +732,12 @@ func _on_shoot_requested(muzzle: Vector2) -> void:
 	if bullet == null:
 		return
 	# Phase 7: bullet damage comes from the loadout (laser_damage
-	# levels + selected-ship firepower bonus).
-	bullet.damage = ProgressionManager.get_weapon_damage()
+	# levels + selected-ship firepower bonus) PLUS the run-scoped
+	# WEAPON power-up bonus (PlayerShip.get_run_weapon_damage).
+	var damage := ProgressionManager.get_weapon_damage()
+	if player != null and is_instance_valid(player):
+		damage = player.get_run_weapon_damage()
+	bullet.damage = damage
 	bullet.launch(muzzle)
 	AudioManager.play_laser()
 	# Device-feedback fix: firing must read at a glance. The old
@@ -652,21 +748,34 @@ func _on_shoot_requested(muzzle: Vector2) -> void:
 
 
 func _on_special_requested() -> void:
-	# Nova bomb (Phase 3 special): clears every enemy bullet on screen with
-	# a full-screen flash and a shockwave ring. Cooldown is enforced here;
-	# the HUD shows it (see special_cooldown_remaining()).
-	# Bug fix 2026-12-08 (Ben's playtest: "bomb didn't effect anything
-	# in our spaceship range"): the bomb used to ONLY clear bullets —
-	# the shockwave radius was visuals-only and no enemy ever took
-	# damage. Now it destroys every normal enemy and asteroid within
-	# BOMB_SHOCKWAVE_RADIUS of the ship (through the normal take_hit
-	# path, so score, explosions and power-up drops all flow as usual)
-	# and deals heavy damage to a boss caught in the blast.
+	# Nova bomb (Phase 3 special): the manual BOMB button. Cooldown
+	# enforced, 320 px radius, cyan ring — see _detonate_nova_bomb.
+	_detonate_nova_bomb(BOMB_SHOCKWAVE_RADIUS, Color(0.35, 0.9, 1.0), true)
+
+
+## The ONE nova-bomb implementation (2026-12-09 refactor): both the
+## manual BOMB button and the ATOM power-up detonate through here —
+## no second screen-clear system exists.
+##   radius: manual bomb = BOMB_SHOCKWAVE_RADIUS (320 px around the
+##     ship); atom = the screen diagonal, so it covers the screen.
+##   ring_color: cyan for the manual bomb, purple for the atom.
+##   use_cooldown: the manual bomb enforces and sets the 8 s
+##     cooldown; the atom does NEITHER — it is a pickup bonus, not
+##     the ability, so collecting it must not lock the player's own
+##     bomb. (That is the deliberate tension Ben flagged: same
+##     detonation, different cooldown treatment, documented here.)
+## Either way: every enemy bullet on screen is cleared, every normal
+## enemy and asteroid within the radius is destroyed through the
+## normal take_hit path (score, explosions and power-up drops flow
+## as usual), and a boss takes exactly BOMB_DAMAGE_BOSS (10) —
+## the cap, never an automatic kill.
+func _detonate_nova_bomb(radius: float, ring_color: Color, use_cooldown: bool) -> void:
 	if GameManager.state != GameManager.State.PLAYING:
 		return
-	if _special_cooldown > 0.0:
-		return
-	_special_cooldown = SPECIAL_COOLDOWN
+	if use_cooldown:
+		if _special_cooldown > 0.0:
+			return
+		_special_cooldown = SPECIAL_COOLDOWN
 	var cleared := _enemy_bullet_pool.active_count()
 	_enemy_bullet_pool.release_all()
 	# Phase 7: cleared bullets count toward the BOMB SQUAD achievement
@@ -680,17 +789,17 @@ func _on_special_requested() -> void:
 			var enemy := node as EnemyBase
 			if enemy == null or not is_instance_valid(enemy):
 				continue
-			if origin.distance_to(enemy.global_position) > BOMB_SHOCKWAVE_RADIUS:
+			if origin.distance_to(enemy.global_position) > radius:
 				continue
 			if enemy is Boss:
-				(enemy as Boss).take_hit(10, enemy.global_position)
+				(enemy as Boss).take_hit(BOMB_DAMAGE_BOSS, enemy.global_position)
 			else:
 				enemy.take_hit(999, enemy.global_position)
 		for node in get_tree().get_nodes_in_group("asteroids"):
 			var asteroid := node as Asteroid
 			if asteroid == null or not is_instance_valid(asteroid):
 				continue
-			if origin.distance_to(asteroid.global_position) <= BOMB_SHOCKWAVE_RADIUS:
+			if origin.distance_to(asteroid.global_position) <= radius:
 				asteroid.take_hit(999, asteroid.global_position)
 	AudioManager.play_explosion()
 	_flash_alpha = 0.7
@@ -698,8 +807,39 @@ func _on_special_requested() -> void:
 		flash_rect.visible = true
 		flash_rect.modulate = Color(1.0, 1.0, 1.0, _flash_alpha)
 	if player != null:
-		_spawn_impact(player.global_position, Color(0.35, 0.9, 1.0), BOMB_SHOCKWAVE_RADIUS, 0.5)
-	print("[Main] Nova bomb! Cleared %d enemy bullets. Cooldown %.0f s." % [cleared, SPECIAL_COOLDOWN])
+		_spawn_impact(player.global_position, ring_color, radius, 0.5)
+	print("[Main] Nova bomb! Cleared %d enemy bullets. Radius %.0f px, boss damage %d." % [cleared, radius, BOMB_DAMAGE_BOSS])
+
+
+## ATOM power-up (2026-12-09): the purple atom triggers the same
+## nova bomb with a screen-covering radius — the visible rect's
+## diagonal from the ship, so every regular enemy on screen is in
+## range wherever the ship is — and a purple ring. Boss damage stays
+## capped at BOMB_DAMAGE_BOSS (10). No cooldown is used or set.
+func detonate_atom_bomb() -> void:
+	var rect := ViewportUtil.visible_world_rect(get_viewport())
+	var radius := rect.size.length()
+	_detonate_nova_bomb(radius, Color(0.7, 0.3, 1.0), false)
+	print("[Main] Atom nova bomb! Screen radius %.0f px." % radius)
+
+
+## ROCKET power-up (2026-12-09): launch one homing missile from the
+## ship. One use per pickup, no cooldown — the pickup is the cost.
+func launch_missile_strike(origin: Vector2) -> void:
+	if GameManager.state != GameManager.State.PLAYING:
+		return
+	var missile := HOMING_MISSILE_SCENE.instantiate() as HomingMissile
+	# Both steps deferred: this is called from a power-up's
+	# area_entered (mid physics flush), and adding an Area2D to
+	# the tree there trips "can't change this state while flushing
+	# queries" (the area registers with the physics server on
+	# entry). Deferred calls run in order at idle time, so the
+	# launch still reads as instant.
+	add_child.call_deferred(missile)
+	missile.launch.call_deferred(origin)
+	AudioManager.play_laser()
+	_spawn_impact(origin, Color(1.0, 0.6, 0.2), 30.0, 0.2)
+	print("[Main] Missile strike launched.")
 
 
 func special_cooldown_remaining() -> float:
@@ -787,6 +927,9 @@ func _on_enemy_spawned(enemy: EnemyBase) -> void:
 	# enemy-bullet pool now (the signals live on EnemyBase).
 	enemy.shoot_requested.connect(_on_enemy_shoot_requested)
 	enemy.missile_requested.connect(_on_enemy_missile_requested)
+	# Enemy Fleet: carriers launch drones and some bosses summon
+	# them — routed through the spawner hook, never a direct spawn.
+	enemy.summon_requested.connect(_on_enemy_summon_requested)
 
 
 func _on_enemy_destroyed(enemy: EnemyBase) -> void:
@@ -795,12 +938,22 @@ func _on_enemy_destroyed(enemy: EnemyBase) -> void:
 		color = Color(0.35, 0.9, 1.0)
 	elif enemy is Gunner:
 		color = Color(1.0, 0.7, 0.25)
+	elif enemy is Raider or enemy is Viper:
+		color = Color(1.0, 0.3, 0.2)
+	elif enemy is Marauder or enemy is Phantom:
+		color = Color(0.7, 0.3, 1.0)
+	elif enemy is Bomber or enemy is Interceptor:
+		color = Color(1.0, 0.55, 0.1)
+	elif enemy is Carrier:
+		color = Color(0.5, 0.8, 1.0)
 	elif enemy is Boss:
 		color = Color(0.85, 0.45, 1.0)
 	_spawn_impact(enemy.global_position, color, 40.0, 0.25)
 	# Sprite integration: power-up drops on death (drone 10%, weaver
-	# 12%, gunner 20%, boss always). Bosses are excluded from the
-	# kill counter below, not from drops.
+	# 12%, gunner 20%, boss always). Enemy Fleet: raider/viper 12%
+	# (standard), marauder/phantom/bomber/interceptor 20%
+	# (advanced), carrier 50% (big kill, big reward). Bosses are
+	# excluded from the kill counter below, not from drops.
 	_try_powerup_drop(enemy)
 	# Phase 7: kills feed the run counters (persisted on banking) and
 	# the FIRST BLOOD achievement. Bosses are excluded — BOSS SLAYER
@@ -815,9 +968,11 @@ func _try_powerup_drop(enemy: EnemyBase) -> void:
 	var chance := 0.10
 	if enemy is Boss:
 		chance = 1.0
-	elif enemy is Gunner:
+	elif enemy is Carrier:
+		chance = 0.50
+	elif enemy is Gunner or enemy is Marauder or enemy is Phantom or enemy is Bomber or enemy is Interceptor:
 		chance = 0.20
-	elif enemy is Weaver:
+	elif enemy is Weaver or enemy is Raider or enemy is Viper:
 		chance = 0.12
 	if randf() > chance:
 		return
@@ -888,6 +1043,14 @@ func _on_enemy_missile_requested(shoot_position: Vector2, direction: Vector2, sp
 	spawn_enemy_bullet(shoot_position, direction, speed, EnemyBullet.Kind.MISSILE)
 
 
+## Enemy Fleet: a carrier launch or a boss summon. Routed through
+## the spawner hook so the drones are tracked, budgeted (extra, not
+## wave budget) and capped like any other enemy.
+func _on_enemy_summon_requested(count: int, at_position: Vector2) -> void:
+	if _spawner != null:
+		_spawner.spawn_drones_at(count, at_position)
+
+
 # --------------------------------------------------------------- asteroids
 
 func _spawn_smoke_asteroid() -> void:
@@ -930,16 +1093,24 @@ func _on_boss_requested() -> void:
 	_spawn_boss()
 
 
-func _spawn_boss() -> void:
+func _spawn_boss(boss_id: String = "", boss_index: int = -1) -> void:
 	if _boss != null and is_instance_valid(_boss):
 		return
 	if GameManager.state != GameManager.State.PLAYING:
 		return
+	# Boss order cycles every 7: wave 4 = Classic (#0), wave 7 =
+	# Overlord (#1), ..., wave 22 = Omega (#6), wave 25 = Classic
+	# again (#7, tougher). An explicit id/index (debug spawn) wins
+	# over the wave-derived one.
+	if boss_index < 0:
+		boss_index = maxi(0, (GameManager.wave - Spawner.FIRST_BOSS_WAVE) / Spawner.BOSS_WAVE_INTERVAL)
+	if boss_id == "":
+		var order := EnemyConfig.get_boss_order()
+		boss_id = str(order[boss_index % order.size()])
 	_boss = BOSS_SCENE.instantiate() as Boss
-	# Boss #0 at wave 4, #1 at wave 7, #2 at wave 10, ... — setup() must
-	# run before add_child so EnemyBase._ready() sees the final max_hp.
-	var boss_index := maxi(0, (GameManager.wave - Spawner.FIRST_BOSS_WAVE) / Spawner.BOSS_WAVE_INTERVAL)
-	_boss.setup(boss_index)
+	# setup() must run before add_child so EnemyBase._ready() sees
+	# the final max_hp and the swapped sprite.
+	_boss.setup(boss_id, boss_index)
 	add_child(_boss)
 	# Bug fix 2026-12-08: centre x of the visible world rect (was the
 	# visible size's centre — 80 px off-centre on a 2:1 phone).
@@ -948,20 +1119,27 @@ func _spawn_boss() -> void:
 	_boss.destroyed.connect(_on_enemy_destroyed)
 	_boss.shoot_requested.connect(_on_enemy_shoot_requested)
 	_boss.missile_requested.connect(_on_enemy_missile_requested)
+	_boss.summon_requested.connect(_on_enemy_summon_requested)
 	_boss.boss_defeated.connect(_on_boss_defeated)
 	_boss.hp_changed.connect(_on_boss_hp_changed)
 	_boss.phase_changed.connect(_on_boss_phase_changed)
 	_boss_active = true
 	_spawner.boss_active = true
 	AudioManager.play_boss_warning()
-	show_banner("!! WARNING — CAPITAL SHIP !!", 2.5)
-	print("[Main] Boss #%d spawned (wave %d, hp %d)." % [boss_index, GameManager.wave, _boss.max_hp])
+	show_banner("!! WARNING — %s !!" % _boss.get_boss_name(), 2.5)
+	# Boss escort: 2-4 drones spawned once at boss entry, around the
+	# entry point — not continuously.
+	if _spawner != null:
+		_spawner.spawn_boss_escort(boss_index, Vector2(rect.get_center().x, 120.0))
+	print("[Main] Boss #%d (%s) spawned (wave %d, hp %d)." % [boss_index, _boss.get_boss_name(), GameManager.wave, _boss.max_hp])
 
 
 func _on_boss_defeated(boss: Boss) -> void:
-	# Boss-defeat bonus (single place: GameManager.award_boss_defeat),
-	# then tell the spawner so the wave can clear and the breather start.
-	var award := GameManager.award_boss_defeat()
+	# Boss-defeat bonus, tiered by the boss's own index (ENEMY_PLAN.md
+	# §10c: +25% per tier — Classic stays 500/50/100, Omega is
+	# 1250/125/250). Single place: GameManager.award_boss_defeat(tier).
+	# Then tell the spawner so the wave can clear and the breather start.
+	var award := GameManager.award_boss_defeat(boss.get_boss_index())
 	_last_boss_award = award
 	GameManager.run_kills += 1
 	GameManager.run_boss_kills += 1
@@ -987,7 +1165,16 @@ func _on_wave_started(new_wave: int) -> void:
 	_hits_this_wave = false
 	_check_achievements(_achievements.on_wave_started(new_wave))
 	if _spawner != null and _spawner.is_boss_wave(new_wave):
-		show_banner("!! WARNING — CAPITAL SHIP !!", 2.5)
+		# Named warning: the boss for this wave is known from the
+		# wave alone (the boss itself spawns a moment later and
+		# repeats the banner with its name).
+		var boss_name := EnemyConfig.boss_id_for_wave(new_wave).to_upper()
+		if boss_name == "":
+			boss_name = "CAPITAL SHIP"
+		else:
+			var def := EnemyConfig.get_boss_def(EnemyConfig.boss_id_for_wave(new_wave))
+			boss_name = str(def.get("display_name", boss_name))
+		show_banner("!! WARNING — %s !!" % boss_name, 2.5)
 	else:
 		show_banner("WAVE %d" % new_wave, 2.0)
 	print("[Main] Wave %d started." % new_wave)
@@ -1020,7 +1207,10 @@ func _on_boss_phase_changed(new_phase: int) -> void:
 	# Forwarded for the HUD (phase indicator) + the enraged banner and
 	# a shake so the phase change is impossible to miss.
 	boss_phase_changed.emit(new_phase)
-	show_banner("CAPITAL SHIP ENRAGED", 2.5)
+	var boss_name := "CAPITAL SHIP"
+	if _boss != null and is_instance_valid(_boss):
+		boss_name = _boss.get_boss_name()
+	show_banner("%s ENRAGED — PHASE %d" % [boss_name, new_phase], 2.5)
 	add_shake(0.4)
 
 
@@ -1041,6 +1231,20 @@ func get_boss_phase() -> int:
 	if _boss != null and is_instance_valid(_boss):
 		return _boss.phase
 	return 0
+
+
+## Enemy Fleet: the active boss's display name (e.g. "THE OVERLORD"),
+## "" when no boss is active. The HUD title reads this.
+func get_boss_name() -> String:
+	if _boss != null and is_instance_valid(_boss):
+		return _boss.get_boss_name()
+	return ""
+
+
+func get_boss_id() -> String:
+	if _boss != null and is_instance_valid(_boss):
+		return _boss.get_boss_id()
+	return ""
 
 
 func _clear_boss() -> void:
@@ -1073,6 +1277,19 @@ func debug_spawn_gunner(spawn_position: Vector2) -> Gunner:
 
 func debug_spawn_boss() -> Boss:
 	_spawn_boss()
+	return _boss
+
+
+## Enemy Fleet: spawn a specific boss by id (smoke test + debugging).
+## The index is the boss's place in the encounter order (Classic 0,
+## ..., Omega 6); the tier/HP follow the index, not the wave.
+func debug_spawn_boss_by_id(boss_id: String) -> Boss:
+	var order := EnemyConfig.get_boss_order()
+	var boss_index := order.find(boss_id)
+	if boss_index < 0:
+		push_error("[Main] debug_spawn_boss_by_id: unknown boss '%s'." % boss_id)
+		return null
+	_spawn_boss(boss_id, boss_index)
 	return _boss
 
 
@@ -1202,6 +1419,192 @@ func _joy_touch_release(pos: Vector2) -> void:
 	joystick._gui_input(ev)
 
 
+## Touch-drag helpers for the scroll / back-button / guide / database
+## checks (steps 102+). Under Xvfb they go through
+## Input.parse_input_event (the true viewport path, exactly what a
+## finger produces); in headless runs the viewport never delivers
+## synthetic input to GUI controls, so the events are fed straight
+## into the target screen's _input() instead — the same handler, minus
+## the dispatch. The Xvfb run therefore also proves the real path.
+## GUI canvas units -> window pixels. The UI lives in CanvasLayer 2
+## with stretch canvas_items/expand: in landscape the canvas IS the
+## window (scale 1), but in portrait the canvas is 1280x2275 against
+## a 720x1280 window (scale 0.5625) — feeding canvas coordinates as
+## window pixels lands the press ~1.8x off, outside the scroll rect,
+## so no drag ever starts. (Same conversion the step-67 pointer
+## test already uses.)
+func _smoke_gui_scale() -> Vector2:
+	var vp_px := Vector2(get_viewport().size)
+	var vis := get_viewport().get_visible_rect().size
+	if vis.x <= 0.0 or vis.y <= 0.0:
+		return Vector2.ONE
+	return Vector2(vp_px.x / vis.x, vp_px.y / vis.y)
+
+
+## Scale an input event's positions from canvas units to window
+## pixels, in place (drag relatives scale the same way — the
+## viewport's inverse transform restores both to canvas units on
+## dispatch). Only for the real viewport paths (push_input /
+## parse_input_event); the headless direct _input() feed compares
+## against get_global_rect(), i.e. canvas units, and must NOT be
+## scaled.
+func _smoke_scale_event_to_window(ev: InputEvent) -> void:
+	var s := _smoke_gui_scale()
+	if ev is InputEventScreenTouch:
+		(ev as InputEventScreenTouch).position *= s
+	elif ev is InputEventScreenDrag:
+		var d := ev as InputEventScreenDrag
+		d.position *= s
+		d.relative *= s
+	elif ev is InputEventMouseButton:
+		(ev as InputEventMouseButton).position *= s
+	elif ev is InputEventMouseMotion:
+		var m := ev as InputEventMouseMotion
+		m.position *= s
+		m.relative *= s
+
+
+func _smoke_feed_input(screen: MenuScreen, ev: InputEvent, via_parse: bool = false) -> void:
+	if via_parse:
+		# The true OS-level path: Input.parse_input_event() —
+		# touch is delivered AND emulated as mouse for GUI
+		# controls (so sliders move). Asynchronous: processed on
+		# the NEXT frame, so the caller must not assert until a
+		# later step.
+		_smoke_scale_event_to_window(ev)
+		Input.parse_input_event(ev)
+		return
+	if DisplayServer.get_name() == "headless":
+		# Headless: the viewport never delivers synthetic input to
+		# GUI controls, so feed the event straight into the target
+		# screen's _input() — the same handler, minus the dispatch.
+		screen._input(ev)
+	else:
+		# Xvfb (real viewport): push_input() dispatches the event
+		# through the viewport's real input chain (_input -> GUI
+		# -> _unhandled_input) SYNCHRONOUSLY, so the handler has
+		# run by the time the caller asserts. (Input.parse_input_
+		# event() only queues it for the NEXT frame, so an assert
+		# in the same frame would read the pre-drag value.)
+		# NOTE: push_input() does NOT emulate mouse from touch,
+		# so GUI sliders never see a touch drag fed this way —
+		# use via_parse for those.
+		_smoke_scale_event_to_window(ev)
+		get_viewport().push_input(ev)
+
+
+func _smoke_touch_press(screen: MenuScreen, pos: Vector2, via_parse: bool = false) -> void:
+	var ev := InputEventScreenTouch.new()
+	ev.index = 0
+	ev.position = pos
+	ev.pressed = true
+	_smoke_feed_input(screen, ev, via_parse)
+
+
+func _smoke_touch_release(screen: MenuScreen, pos: Vector2, via_parse: bool = false) -> void:
+	var ev := InputEventScreenTouch.new()
+	ev.index = 0
+	ev.position = pos
+	ev.pressed = false
+	_smoke_feed_input(screen, ev, via_parse)
+
+
+## One finger drag from `from_pos` to `to_pos` in `steps` moves.
+func _smoke_finger_drag(screen: MenuScreen, from_pos: Vector2, to_pos: Vector2, steps: int = 10, via_parse: bool = false) -> void:
+	_smoke_touch_press(screen, from_pos, via_parse)
+	var prev := from_pos
+	for i in range(1, steps + 1):
+		var p := from_pos.lerp(to_pos, float(i) / float(steps))
+		var ev := InputEventScreenDrag.new()
+		ev.index = 0
+		ev.position = p
+		ev.relative = p - prev
+		_smoke_feed_input(screen, ev, via_parse)
+		prev = p
+	_smoke_touch_release(screen, to_pos, via_parse)
+
+
+## First visible Button whose text contains `text_part` ("" = any).
+func _smoke_find_button(node: Node, text_part: String) -> Button:
+	for child in node.get_children():
+		if child is Button and (child as Button).visible and (text_part == "" or (child as Button).text.contains(text_part)):
+			return child as Button
+		var found := _smoke_find_button(child, text_part)
+		if found != null:
+			return found
+	return null
+
+
+## True when any visible Label under `node` contains `text_part`.
+func _smoke_has_label_text(node: Node, text_part: String) -> bool:
+	for child in node.get_children():
+		if child is Label and (child as Label).visible and (child as Label).text.contains(text_part):
+			return true
+		if _smoke_has_label_text(child, text_part):
+			return true
+	return false
+
+
+## Power-up smoke helper: fire one volley at the CURRENT gun level
+## and return [bullets fired, muzzle offsets match]. Releases all
+## live player bullets first so the count is exactly this volley,
+## zeroes the cooldown, then reads the spawned bullets' x positions
+## against PlayerShip.GUN_OFFSETS for the level.
+func _smoke_fire_volley() -> Array:
+	_player_bullet_pool.release_all()
+	player._shoot_cooldown = 0.0
+	player.try_shoot()
+	var bullets := _player_bullet_pool.get_active_objects()
+	var want: Array = PlayerShip.GUN_OFFSETS[clampi(player.gun_level - 1, 0, PlayerShip.MAX_GUNS - 1)]
+	var got: Array = []
+	for b in bullets:
+		var pb := b as PlayerBullet
+		if pb != null:
+			got.append(snappedf(pb.global_position.x - player.global_position.x, 0.1))
+	var ok := bullets.size() == want.size()
+	if ok:
+		got.sort()
+		var want_sorted: Array = want.duplicate()
+		want_sorted.sort()
+		for i in got.size():
+			if absf(float(got[i]) - float(want_sorted[i])) > 1.0:
+				ok = false
+	return [bullets.size(), ok]
+
+
+## Drag-scroll one screen and assert the content moves when the bar
+## says it can scroll. The screen MUST already be visible — the
+## caller showed it in an earlier step, so the container layout has
+## flushed (a screen read in the same frame as its first show still
+## has stale (0,0) rects: the guide/database rebuild their content
+## on show and the sort only runs on the next frame). "Can scroll"
+## is the EFFECTIVE range (bar max - page): Godot 4.3 sets the bar's
+## max to the content height and its page to the viewport height, so
+## a screen whose content exactly fits (level_select) reads a large
+## max_value while its true range is 0.
+func _smoke_check_scroll(key: String) -> bool:
+	var screen := ui_manager.get_screen(key) as MenuScreen
+	var bar := screen._scroll.get_v_scroll_bar()
+	if bar.max_value - bar.page <= 0.0:
+		print("[SmokeTest] INFO %s scroll: content fits, no scroll needed" % key)
+		return true
+	screen._scroll.scroll_vertical = 0
+	var center := screen._scroll.get_global_rect().get_center()
+	_smoke_finger_drag(screen, center, center + Vector2(0, -250))
+	var v := screen._scroll.scroll_vertical
+	if v > 0.0:
+		print("[SmokeTest] PASS %s scroll: drag scrolls (v %d)" % [key, int(v)])
+		return true
+	# The drag moved nothing — probe whether the container itself
+	# refuses the offset (content genuinely fits) or the drag
+	# handler never ran.
+	screen._scroll.scroll_vertical = 100
+	var direct := screen._scroll.scroll_vertical
+	screen._scroll.scroll_vertical = 0
+	print("[SmokeTest] FAIL %s scroll: drag did not move content (direct set 100 -> %.1f, bar max %.1f page %.1f)" % [key, direct, bar.max_value, bar.page])
+	return false
+
+
 ## Screenshot mode: walks the screens and saves a PNG of each.
 ## Each step waits ~0.8 s so the screen has rendered, then saves the
 ## viewport texture (the last rendered frame — no await needed).
@@ -1235,34 +1638,49 @@ func _run_shots_mode(delta: float) -> void:
 		4:
 			if _shots_timer >= 4.8:
 				_shots_save("04-settings.png")
-				ui_manager.show_main_menu()
-				start_game()
+				ui_manager.show_screen("pilot_guide")
 				_shots_step = 5
 		5:
 			if _shots_timer >= 5.6:
+				_shots_save("05-pilot-guide.png")
+				ui_manager.show_screen("enemy_database")
+				_shots_step = 6
+		6:
+			if _shots_timer >= 6.4:
+				_shots_save("06-enemy-database.png")
+				ui_manager.show_screen("credits")
+				_shots_step = 7
+		7:
+			if _shots_timer >= 7.2:
+				_shots_save("07-credits.png")
+				ui_manager.show_main_menu()
+				start_game()
+				_shots_step = 8
+		8:
+			if _shots_timer >= 8.0:
 				debug_spawn_drone(Vector2(300.0, 200.0))
 				debug_spawn_gunner(Vector2(900.0, 220.0))
 				_spawn_powerup(Vector2(420.0, 420.0))
-				_shots_step = 6
-		6:
-			if _shots_timer >= 7.2:
+				_shots_step = 9
+		9:
+			if _shots_timer >= 9.6:
 				# Bug-fix shots: the gameplay frame shows the new enemy
 				# fire (drone + gunner bullets in flight); the bomb is
 				# triggered right after so the next frame catches the
 				# flash + shockwave ring. The bomb clears enemy
 				# bullets, so the two need separate frames.
-				_shots_save("05-gameplay.png")
+				_shots_save("08-gameplay.png")
 				if player != null and is_instance_valid(player):
 					player.try_special()
-				_shots_step = 7
-		7:
-			if _shots_timer >= 7.35:
-				_shots_save("05b-bomb.png")
+				_shots_step = 10
+		10:
+			if _shots_timer >= 9.75:
+				_shots_save("08b-bomb.png")
 				pause_game()
-				_shots_step = 8
-		8:
-			if _shots_timer >= 8.0:
-				_shots_save("06-pause.png")
+				_shots_step = 11
+		11:
+			if _shots_timer >= 10.4:
+				_shots_save("09-pause.png")
 				print("[Shots] DONE — quitting")
 				get_tree().quit()
 
@@ -1351,8 +1769,12 @@ func _run_smoke_test(delta: float) -> void:
 				cp["coins"] = 0
 				cp["level"] = 1
 				cp["weapon_levels"] = {}
-				cp["unlocked_ships"] = ["striker_mk1"]
-				cp["selected_ship"] = "striker_mk1"
+				cp["unlocked_ships"] = ["aurora"]
+				cp["selected_ship"] = "aurora"
+				# Pilot Guide (Job 2): the first-launch popup must
+				# never fire mid-suite — the guide steps set it false
+				# explicitly when they test the first-launch path.
+				cp["pilot_guide_seen"] = true
 				clean["player"] = cp
 				clean["achievements"] = {}
 				# Sprite integration: pin the quality to high so the
@@ -1756,6 +2178,16 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 20
 		20:
 			if _smoke_timer >= 17.0:
+				# Boss test: the player sits under fire for ~6 s —
+				# hold it invulnerable so the fight, not the
+				# player's survival, is what's under test. Without
+				# this the player dies mid-test, the game ends, the
+				# boss stops firing and the next three checks fail
+				# as a cascade. (Do NOT reset lives here: the
+				# game-over test at step 28 assumes the player
+				# arrives with the lives it actually has left.)
+				if player != null and is_instance_valid(player):
+					player.debug_set_invulnerable(10.0)
 				debug_spawn_boss()
 				if _boss != null and is_instance_valid(_boss):
 					if _boss.hp == 60 and _boss.phase == 1:
@@ -1792,13 +2224,20 @@ func _run_smoke_test(delta: float) -> void:
 				# Boss entered (y -140 -> 150 at 120 px/s, ~2.4 s) and
 				# the phase-2 spread fires 0.8 s after the phase change,
 				# so by now both patterns must have produced bullets.
+				# The first burst lands on the boss's own timer, which
+				# races the fixed 21.0 s gate — so wait here (bounded
+				# to 22.0 s, still before the next step's gate) for
+				# bullets instead of failing on a timer race.
 				if _enemy_bullet_pool.active_count() > 0:
 					print("[SmokeTest] PASS phase-2 boss firing (enemy bullets active %d)" % _enemy_bullet_pool.active_count())
-				else:
+					_clear_boss()
+					_enemy_bullet_pool.release_all()
+					_smoke_step = 23
+				elif _smoke_timer >= 22.0:
 					print("[SmokeTest] FAIL phase-2 boss did not fire (active %d)" % _enemy_bullet_pool.active_count())
-				_clear_boss()
-				_enemy_bullet_pool.release_all()
-				_smoke_step = 23
+					_clear_boss()
+					_enemy_bullet_pool.release_all()
+					_smoke_step = 23
 		23:
 			if _smoke_timer >= 21.5:
 				GameManager.set_difficulty(GameManager.Difficulty.NORMAL)
@@ -1852,13 +2291,26 @@ func _run_smoke_test(delta: float) -> void:
 			if _smoke_timer >= 23.6:
 				# Phase 6: game over through the real death path —
 				# state, game-over screen, persisted best score.
+				# Deterministic setup: one life left, no shield, not
+				# respawning, not invulnerable — a single take_hit()
+				# then reaches GAME_OVER. A plain 10-hit loop is
+				# flaky: the first hit starts the 0.9 s respawn,
+				# during which take_hit() is a no-op, so arriving
+				# with 2 lives (run 8) left the run at 1 life,
+				# still PLAYING — and the boss/victory/achievement
+				# steps after it cascaded. (finish_respawn
+				# preserves shield charges now, so the shield is
+				# cleared explicitly after it.)
 				_smoke_final_score = GameManager.score
-				player.debug_clear_invulnerability()
-				player.take_hit()
-				player.debug_clear_invulnerability()
-				player.take_hit()
-				player.debug_clear_invulnerability()
-				player.take_hit()
+				GameManager.lives = 1
+				if player.is_respawning():
+					player.finish_respawn()
+				player.shield_charges = 0
+				for i in 3:
+					if GameManager.state == GameManager.State.GAME_OVER:
+						break
+					player.debug_clear_invulnerability()
+					player.take_hit()
 				_smoke_step = 29
 		29:
 			if _smoke_timer >= 24.0:
@@ -1888,6 +2340,13 @@ func _run_smoke_test(delta: float) -> void:
 			if _smoke_timer >= 25.5:
 				if _boss != null and is_instance_valid(_boss):
 					_boss.take_hit(999, _boss.global_position)
+				# Enemy Fleet: the boss wave only clears once the
+				# field is empty — the boss's escort drones count
+				# too, so clear them like the player would.
+				for node in get_tree().get_nodes_in_group("enemies"):
+					var enemy := node as EnemyBase
+					if enemy != null and is_instance_valid(enemy):
+						enemy.take_hit(999, enemy.global_position)
 				_smoke_step = 33
 		33:
 			if _smoke_timer >= 26.0:
@@ -2028,34 +2487,110 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 40
 		40:
 			if _smoke_timer >= 30.5:
-				# Phase 7: ship purchase (Viper MK-2, 5000 coins) with
-				# exact deduction, plus the rejections: too expensive
-				# and already owned. Select it, then restore the MK-1.
+				# 6-ship roster (2026-12-09, SHIPS_PLAN.md §5.9):
+				# legacy-save migration first (striker->aurora,
+				# viper->vulcan, nebula->orion, solaris->celestia,
+				# unknown ids dropped), then the vulcan purchase
+				# (5000 coins) with exact deduction, the rejections
+				# (too expensive celestia 20000, already owned),
+				# select persists, all 6 textures load, the
+				# fire_rate lever and zenith's shield bonus, and a
+				# simulated restart (fresh load from disk) keeping
+				# the selection. Restore aurora at the end.
 				var before := SaveManager.load_data()
 				var before_coins := int((before.get("player", {}) as Dictionary).get("coins", 0))
-				var result := ProgressionManager.purchase_ship("viper_mk2")
+				# --- legacy migration: write an old-roster save
+				# straight to disk, then load it — the validator
+				# must rewrite the ids and drop the unknown one.
+				var legacy := SaveManager.load_data()
+				var lp: Dictionary = legacy.get("player", {})
+				lp["unlocked_ships"] = ["striker_mk1", "viper_mk2", "nebula_hawk", "solaris_prime", "bogus_ship"]
+				lp["selected_ship"] = "solaris_prime"
+				legacy["player"] = lp
+				var legacy_file := FileAccess.open(SaveManager.SAVE_PATH, FileAccess.WRITE)
+				legacy_file.store_string(JSON.stringify(legacy))
+				legacy_file.close()
+				var migrated := SaveManager.load_data()
+				var mp: Dictionary = migrated.get("player", {})
+				var munlocked: Array = mp.get("unlocked_ships", [])
+				var migration_ok := str(mp.get("selected_ship", "")) == "celestia" and munlocked.size() == 4 and "aurora" in munlocked and "vulcan" in munlocked and "orion" in munlocked and "celestia" in munlocked and not "bogus_ship" in munlocked and not "striker_mk1" in munlocked
+				if migration_ok:
+					print("[SmokeTest] PASS ship migration (legacy save -> aurora/vulcan/orion/celestia, selected celestia, bogus dropped)")
+				else:
+					print("[SmokeTest] FAIL ship migration (unlocked %s, selected %s)" % [munlocked, str(mp.get("selected_ship", ""))])
+				# Restore the step-0 baseline (aurora only, coins
+				# untouched) before the purchase checks below.
+				var base := SaveManager.load_data()
+				var bp: Dictionary = base.get("player", {})
+				bp["unlocked_ships"] = ["aurora"]
+				bp["selected_ship"] = "aurora"
+				bp["coins"] = before_coins
+				base["player"] = bp
+				SaveManager.save_data(base)
+				var result := ProgressionManager.purchase_ship("vulcan")
 				var saved := SaveManager.load_data()
 				var sp: Dictionary = saved.get("player", {})
 				var unlocked: Array = sp.get("unlocked_ships", [])
-				if bool(result.get("ok", false)) and "viper_mk2" in unlocked and int(sp.get("coins", 0)) == before_coins - 5000:
-					print("[SmokeTest] PASS ship purchase (viper_mk2 unlocked, %d -> %d coins)" % [before_coins, int(sp.get("coins", 0))])
+				if bool(result.get("ok", false)) and "vulcan" in unlocked and int(sp.get("coins", 0)) == before_coins - 5000:
+					print("[SmokeTest] PASS ship purchase (vulcan unlocked, %d -> %d coins)" % [before_coins, int(sp.get("coins", 0))])
 				else:
 					print("[SmokeTest] FAIL ship purchase (ok %s, unlocked %s, coins %d expected %d)" % [bool(result.get("ok", false)), unlocked, int(sp.get("coins", 0)), before_coins - 5000])
-				var too_expensive := ProgressionManager.purchase_ship("solaris_prime")
-				var owned_again := ProgressionManager.purchase_ship("viper_mk2")
+				var too_expensive := ProgressionManager.purchase_ship("celestia")
+				var owned_again := ProgressionManager.purchase_ship("vulcan")
 				if not bool(too_expensive.get("ok", false)) and str(too_expensive.get("error", "")) == "not_enough_coins" and not bool(owned_again.get("ok", false)) and str(owned_again.get("error", "")) == "already_owned":
 					print("[SmokeTest] PASS ship purchase rejections (too expensive + already owned)")
 				else:
 					print("[SmokeTest] FAIL ship purchase rejections (expensive ok %s/%s, owned ok %s/%s)" % [bool(too_expensive.get("ok", false)), str(too_expensive.get("error", "")), bool(owned_again.get("ok", false)), str(owned_again.get("error", ""))])
-				if ProgressionManager.select_ship("viper_mk2"):
+				if ProgressionManager.select_ship("vulcan"):
 					var sel := SaveManager.load_data()
-					if str((sel.get("player", {}) as Dictionary).get("selected_ship", "")) == "viper_mk2":
-						print("[SmokeTest] PASS ship select persists (viper_mk2)")
+					if str((sel.get("player", {}) as Dictionary).get("selected_ship", "")) == "vulcan":
+						print("[SmokeTest] PASS ship select persists (vulcan)")
 					else:
 						print("[SmokeTest] FAIL ship select persist")
 				else:
 					print("[SmokeTest] FAIL ship select rejected")
-				ProgressionManager.select_ship("striker_mk1")
+				# All 6 ship textures load and are real sprites.
+				var tex_ok := true
+				var tex_bad := ""
+				for ship_id in ["aurora", "vulcan", "nyx", "orion", "zenith", "celestia"]:
+					var tex := UIStyle.ship_texture(ship_id)
+					if tex == null or tex.get_width() < 10 or tex.get_height() < 10:
+						tex_ok = false
+						tex_bad = ship_id
+				if tex_ok:
+					print("[SmokeTest] PASS all 6 ship textures load")
+				else:
+					print("[SmokeTest] FAIL ship texture missing/small: %s" % tex_bad)
+				# Fire-rate lever: vulcan (stat 5) fires faster than
+				# aurora (stat 3); no upgrade levels at baseline.
+				ProgressionManager.select_ship("vulcan")
+				var vulcan_interval := ProgressionManager.get_fire_interval()
+				ProgressionManager.select_ship("aurora")
+				var aurora_interval := ProgressionManager.get_fire_interval()
+				if absf(vulcan_interval - 0.129) < 0.001 and absf(aurora_interval - 0.15) < 0.001:
+					print("[SmokeTest] PASS ship fire_rate lever (vulcan %.3fs, aurora %.3fs)" % [vulcan_interval, aurora_interval])
+				else:
+					print("[SmokeTest] FAIL ship fire_rate lever (vulcan %.3f expected 0.129, aurora %.3f expected 0.150)" % [vulcan_interval, aurora_interval])
+				# Zenith Ghost Field: +1 shield charge in its def,
+				# 0 on every other ship.
+				var zenith_bonus := int(ProgressionManager.get_ship_def("zenith").get("bonus_shield_charges", -1))
+				var others_bonus_ok := true
+				for ship_id in ["aurora", "vulcan", "nyx", "orion", "celestia"]:
+					if int(ProgressionManager.get_ship_def(ship_id).get("bonus_shield_charges", -1)) != 0:
+						others_bonus_ok = false
+				if zenith_bonus == 1 and others_bonus_ok:
+					print("[SmokeTest] PASS zenith Ghost Field (+1 shield charge, 0 on the other ships)")
+				else:
+					print("[SmokeTest] FAIL zenith shield bonus (zenith %d, others ok %s)" % [zenith_bonus, others_bonus_ok])
+				# Simulated restart: select vulcan, reload the save
+				# fresh from disk, the selection must survive.
+				ProgressionManager.select_ship("vulcan")
+				var reloaded := SaveManager.load_data()
+				if str((reloaded.get("player", {}) as Dictionary).get("selected_ship", "")) == "vulcan":
+					print("[SmokeTest] PASS ship select survives reload (vulcan)")
+				else:
+					print("[SmokeTest] FAIL ship select lost after reload")
+				ProgressionManager.select_ship("aurora")
 				_smoke_step = 41
 		41:
 			if _smoke_timer >= 31.0:
@@ -3184,16 +3719,18 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS life system: HEAL power-up collected, 3 -> 4 lives")
 				else:
 					print("[SmokeTest] FAIL life system HEAL collection (lives %d)" % GameManager.lives)
-				# Scenario 8 (part 1): the cap is 5 — add_life past
-				# the cap refuses and leaves lives at 5.
-				var gained := player.add_life()
+				# Scenario 8 (part 1): the cap is 7 — from 4 lives,
+				# three add_life calls reach 7 and the fourth refuses.
+				var gained1 := player.add_life()
+				var gained2 := player.add_life()
+				var gained3 := player.add_life()
 				var refused := not player.add_life()
-				if gained and refused and GameManager.lives == 5:
-					print("[SmokeTest] PASS life system: extra life caps at 5 (add_life refused past max)")
+				if gained1 and gained2 and gained3 and refused and GameManager.lives == 7:
+					print("[SmokeTest] PASS life system: extra life caps at 7 (three gains 4->7, fourth refused)")
 				else:
-					print("[SmokeTest] FAIL life system max cap (gained %s, refused %s, lives %d)" % [gained, refused, GameManager.lives])
+					print("[SmokeTest] FAIL life system max cap (gains %s/%s/%s, refused %s, lives %d)" % [gained1, gained2, gained3, refused, GameManager.lives])
 				# Scenario 8 (part 2): a HEAL collected at max lives
-				# pays +100 score instead of a 6th life.
+				# pays +100 score instead of an 8th life.
 				_smoke_life_score0 = GameManager.score
 				var heal_max := POWERUP_SCENE.instantiate() as Powerup
 				add_child(heal_max)
@@ -3201,19 +3738,19 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 98
 		98:
 			if _smoke_timer >= 85.4:
-				if GameManager.lives == 5 and GameManager.score == _smoke_life_score0 + 100:
-					print("[SmokeTest] PASS life system: HEAL at max lives pays +100 score, lives stay 5")
+				if GameManager.lives == 7 and GameManager.score == _smoke_life_score0 + 100:
+					print("[SmokeTest] PASS life system: HEAL at max lives pays +100 score, lives stay 7")
 				else:
 					print("[SmokeTest] FAIL life system HEAL at max (lives %d, score %d vs %d + 100)" % [GameManager.lives, GameManager.score, _smoke_life_score0])
-				# Scenario 9: lose all 5 -> Game Over. Each hit is a
+				# Scenario 9: lose all 7 -> Game Over. Each hit is a
 				# separate encounter: finish the respawn, clear the
 				# invulnerability, then take the hit.
-				for i in 5:
+				for i in 7:
 					player.finish_respawn()
 					player.debug_clear_invulnerability()
 					player.take_hit()
 				if GameManager.lives == 0 and GameManager.state == GameManager.State.GAME_OVER:
-					print("[SmokeTest] PASS life system: losing all 5 lives -> Game Over")
+					print("[SmokeTest] PASS life system: losing all 7 lives -> Game Over")
 				else:
 					print("[SmokeTest] FAIL life system game over (lives %d, state %s)" % [GameManager.lives, GameManager.state])
 				_smoke_step = 99
@@ -3245,6 +3782,1346 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 101
 		101:
 			if _smoke_timer >= 87.0:
+				# Job 1 + Job 2 checks follow (steps 102+); the quit
+				# moved to the final step.
+				_smoke_step = 102
+		102:
+			if _smoke_timer >= 87.4:
+				# Job 1 — touch scroll on SHIP SELECT: a vertical
+				# drag starting ON a BUY button scrolls the content
+				# and must NOT buy the ship (coins / selection
+				# unchanged). This is the exact failure Ben reported.
+				# Two frames: show first — the cards are rebuilt
+				# synchronously in show_screen, so their rects are
+				# stale until the next frame's sort — then drag.
+				var screen := ui_manager.get_screen("ship_select")
+				var sc := screen as MenuScreen
+				if not _smoke_ship_shown:
+					ui_manager.show_screen("ship_select")
+					sc._scroll.scroll_vertical = 0
+					_smoke_ship_shown = true
+					return
+				_smoke_ship_shown = false
+				var player0: Dictionary = SaveManager.load_data().get("player", {})
+				var coins0: int = int(player0.get("coins", 0))
+				var sel0: String = str(player0.get("selected_ship", "aurora"))
+				var buy := _smoke_find_button(sc, "BUY")
+				if buy == null:
+					print("[SmokeTest] FAIL ship select scroll: no BUY button found")
+				else:
+					# Effective range (max - page), not max alone:
+					# at 720x1280 the content exactly fits the
+					# viewport (max == page == 1051), so there is
+					# nothing to scroll — that is correct behaviour,
+					# not a failure; the drag must still buy nothing.
+					var bar := sc._scroll.get_v_scroll_bar()
+					var fits := bar.max_value - bar.page <= 0.0
+					var from := buy.get_global_rect().get_center()
+					# The first BUY button can sit half below the
+					# fold — at 720p its centre is 0.6 px past the
+					# scroll rect's bottom edge, so the press
+					# missed the scroll area entirely and no drag
+					# started. Clamp the press onto a visible part
+					# of the button (it still starts ON the button).
+					var sr := sc._scroll.get_global_rect().grow(-2.0)
+					from = Vector2(clampf(from.x, sr.position.x, sr.end.x), clampf(from.y, sr.position.y, sr.end.y))
+					_smoke_finger_drag(sc, from, from + Vector2(0, -250))
+					var moved := sc._scroll.scroll_vertical > 0.0
+					var player1: Dictionary = SaveManager.load_data().get("player", {})
+					var coins1: int = int(player1.get("coins", 0))
+					var sel1: String = str(player1.get("selected_ship", ""))
+					var no_buy: bool = coins1 == coins0 and sel1 == sel0
+					if fits and no_buy:
+						print("[SmokeTest] PASS ship select: content fits at this resolution, no scroll needed; drag on BUY buys nothing")
+					elif moved and no_buy:
+						print("[SmokeTest] PASS ship select touch scroll: drag on BUY scrolls (v %d), no purchase" % int(sc._scroll.scroll_vertical))
+					else:
+						print("[SmokeTest] FAIL ship select touch scroll (moved %s v %d, no_buy %s coins %d->%d sel %s->%s)" % [moved, int(sc._scroll.scroll_vertical), no_buy, coins0, coins1, sel0, sel1])
+				_smoke_step = 103
+		103:
+			if _smoke_timer >= 87.8:
+				# Job 1 — SETTINGS: a vertical drag starting ON a
+				# slider scrolls the screen; a horizontal drag on
+				# the same slider still drives it. (Headless note:
+				# the test feeds events straight into _input() there
+				# — the viewport never delivers them to the GUI —
+				# so the slider-drive half is only asserted under
+				# Xvfb, where the real viewport path runs.)
+				var settings := ui_manager.get_screen("settings") as SettingsScreen
+				ui_manager.show_screen("settings")
+				var sc := settings as MenuScreen
+				var slider: HSlider = settings._music_slider
+				if slider == null:
+					print("[SmokeTest] FAIL settings scroll: music slider not found")
+				else:
+					sc._scroll.scroll_vertical = 0
+					var center := slider.get_global_rect().get_center()
+					var after_press := slider.value
+					if DisplayServer.get_name() == "headless":
+						# Headless: direct _input feed (synchronous),
+						# slider-drive check skipped (no GUI dispatch).
+						_smoke_finger_drag(sc, center, center + Vector2(0, -200))
+						var scrolled := sc._scroll.scroll_vertical > 0.0
+						if scrolled:
+							print("[SmokeTest] PASS settings scroll: vertical drag scrolls (v %d); slider-drive check skipped headless (no GUI dispatch)" % int(sc._scroll.scroll_vertical))
+						else:
+							print("[SmokeTest] FAIL settings scroll (scrolled %s v %d)" % [scrolled, int(sc._scroll.scroll_vertical)])
+					else:
+						# Xvfb: both drags via the true touch path
+						# (parse_input_event — async, processed next
+						# frame, in queue order) and asserted in step
+						# 104. Horizontal FIRST: it must hit the
+						# slider before the vertical drag scrolls it
+						# out of view. The vertical drag's emulated
+						# mouse press re-jumps the slider to its
+						# centre value, so the slider assert only
+						# checks that the value changed at all.
+						_smoke_finger_drag(sc, center, center + Vector2(150, 0), 10, true)
+						_smoke_finger_drag(sc, center, center + Vector2(0, -200), 10, true)
+						_smoke_slider_pending = true
+						_smoke_slider_after = after_press
+						_smoke_scroll_pending = true
+				_smoke_step = 104
+		104:
+			if _smoke_timer >= 88.2:
+				# Deferred settings asserts from step 103 (see above).
+				if _smoke_slider_pending:
+					_smoke_slider_pending = false
+					var settings := ui_manager.get_screen("settings") as SettingsScreen
+					var v := settings._music_slider.value
+					if not is_equal_approx(v, _smoke_slider_after):
+						print("[SmokeTest] PASS settings slider: horizontal drag drives slider (%d -> %d)" % [int(_smoke_slider_after), int(v)])
+					else:
+						print("[SmokeTest] FAIL settings slider: horizontal drag did not move slider (%d -> %d)" % [int(_smoke_slider_after), int(v)])
+				if _smoke_scroll_pending:
+					_smoke_scroll_pending = false
+					var settings_scroll := ui_manager.get_screen("settings") as MenuScreen
+					var sv := settings_scroll._scroll.scroll_vertical
+					if sv > 0.0:
+						print("[SmokeTest] PASS settings scroll: vertical drag scrolls (v %d)" % int(sv))
+					else:
+						print("[SmokeTest] FAIL settings scroll: vertical drag did not move content")
+				# Job 1 — scroll sweep, show/drag split across steps:
+				# each screen is shown here, then dragged in the
+				# NEXT step once its layout has flushed (a screen
+				# dragged in the same frame as its first show still
+				# has stale rects — see _smoke_check_scroll).
+				ui_manager.show_screen("hangar")
+				_smoke_step = 105
+		105:
+			if _smoke_timer >= 88.6:
+				var ok := _smoke_check_scroll("hangar")
+				ui_manager.show_screen("achievements")
+				if ok:
+					print("[SmokeTest] PASS scroll sweep (hangar so far)")
+				_smoke_step = 106
+		106:
+			if _smoke_timer >= 89.0:
+				var ok := _smoke_check_scroll("achievements")
+				ui_manager.show_screen("level_select")
+				if ok:
+					print("[SmokeTest] PASS scroll sweep (achievements so far)")
+				_smoke_step = 107
+		107:
+			if _smoke_timer >= 89.4:
+				var ok := _smoke_check_scroll("level_select")
+				ui_manager.show_screen("credits")
+				if ok:
+					print("[SmokeTest] PASS scroll sweep (level_select so far)")
+				_smoke_step = 108
+		108:
+			if _smoke_timer >= 89.8:
+				var ok := _smoke_check_scroll("credits")
+				if ok:
+					print("[SmokeTest] PASS scroll sweep: hangar/achievements/level_select/credits")
+				# Fixed-Back check (step 109) shows each screen
+				# itself, one at a time, so each gets a frame to lay
+				# out before its rects are read.
+				_smoke_back_idx = -1
+				_smoke_back_ok = true
+				_smoke_step = 109
+		109:
+			if _smoke_timer >= 90.2:
+				# Job 1 — fixed Back button on EVERY stack screen,
+				# checked one screen at a time while it is visible
+				# and laid out: present, in the fixed header ABOVE
+				# the scroll area (never inside the scrolling
+				# content), with an arrow icon, at the upper left.
+				# Rolling: showing all 8 in one frame leaves the
+				# hidden ones with stale (0,0) rects (the container
+				# only positions the visible screen), so each screen
+				# is shown, given 0.1 s to lay out, then asserted.
+				var keys := ["ship_select", "hangar", "level_select", "settings", "achievements", "credits", "pilot_guide", "enemy_database"]
+				if _smoke_back_idx == -1:
+					_smoke_back_idx = 0
+					ui_manager.show_screen(keys[0])
+					_smoke_back_shown_at = _smoke_timer
+				elif _smoke_timer >= _smoke_back_shown_at + 0.1:
+					var key: String = keys[_smoke_back_idx]
+					var screen := ui_manager.get_screen(key) as MenuScreen
+					var back := screen.get_back_button()
+					if back == null:
+						print("[SmokeTest] FAIL %s: no fixed Back button" % key)
+						_smoke_back_ok = false
+					else:
+						var back_rect := back.get_global_rect()
+						var scroll_top := screen._scroll.get_global_rect().position.y
+						var above_scroll := back_rect.end.y <= scroll_top + 1.0
+						var left := back_rect.position.x < screen._panel.get_global_rect().get_center().x
+						var has_icon := back.icon != null
+						var in_content := false
+						for child in screen._content.get_children():
+							if child == back:
+								in_content = true
+						if back.visible and above_scroll and left and has_icon and not in_content:
+							print("[SmokeTest] PASS %s fixed Back: header, left, icon, above scroll" % key)
+						else:
+							print("[SmokeTest] FAIL %s fixed Back (visible %s above %s left %s icon %s in_content %s back %s scroll_top %.1f)" % [key, back.visible, above_scroll, left, has_icon, in_content, back_rect, scroll_top])
+							_smoke_back_ok = false
+					_smoke_back_idx += 1
+					if _smoke_back_idx >= keys.size():
+						if _smoke_back_ok:
+							print("[SmokeTest] PASS fixed Back button on all 8 stack screens")
+						_smoke_step = 110
+					else:
+						ui_manager.show_screen(keys[_smoke_back_idx])
+						_smoke_back_shown_at = _smoke_timer
+		110:
+			if _smoke_timer >= 90.6:
+				# Job 2 — Pilot Guide first launch: flag false +
+				# main menu -> guide auto-shows on page 1; SKIP marks
+				# it seen on disk and returns to the menu; a second
+				# call does NOT show it again.
+				ui_manager.show_main_menu()
+				ui_manager.set_player_value("pilot_guide_seen", false)
+				# The smoke run suppresses the AUTOMATIC first-launch
+				# popup (Main sets the flag); this step tests the
+				# path explicitly, so lift the suppression for the
+				# call and restore it right after.
+				ui_manager.suppress_first_launch_guide = false
+				ui_manager.maybe_show_first_launch_guide()
+				ui_manager.suppress_first_launch_guide = true
+				var guide := ui_manager.get_screen("pilot_guide") as PilotGuideScreen
+				var shown := ui_manager.get_current_screen() == "pilot_guide" and guide != null and guide.is_visible_in_tree()
+				var page1 := guide != null and guide._page_index == 0
+				if shown and page1:
+					print("[SmokeTest] PASS pilot guide first launch: auto-shows on page 1")
+				else:
+					print("[SmokeTest] FAIL pilot guide first launch (shown %s page1 %s current %s)" % [shown, page1, ui_manager.get_current_screen()])
+				if shown and page1:
+					guide._skip_button.pressed.emit()
+					var saved := bool(SaveManager.load_data().get("player", {}).get("pilot_guide_seen", false))
+					var back_on_menu := ui_manager.get_current_screen() == "main_menu"
+					if saved and back_on_menu:
+						print("[SmokeTest] PASS pilot guide SKIP: seen saved, back on main menu")
+					else:
+						print("[SmokeTest] FAIL pilot guide SKIP (saved %s back_on_menu %s)" % [saved, back_on_menu])
+					ui_manager.suppress_first_launch_guide = false
+					ui_manager.maybe_show_first_launch_guide()
+					ui_manager.suppress_first_launch_guide = true
+					if ui_manager.get_current_screen() == "main_menu":
+						print("[SmokeTest] PASS pilot guide: not shown again after SKIP")
+					else:
+						print("[SmokeTest] FAIL pilot guide: shown again after SKIP (current %s)" % ui_manager.get_current_screen())
+				elif guide != null:
+					# Guide never showed — do NOT emit SKIP (its
+					# go_back() would open the quit confirm on the
+					# main menu and poison the later steps).
+					print("[SmokeTest] FAIL pilot guide SKIP: skipped, guide was not shown")
+				_smoke_step = 111
+		111:
+			if _smoke_timer >= 91.0:
+				# Job 2 — Pilot Guide replay + navigation: open from
+				# the menu, NEXT through all 7 pages, PREVIOUS back,
+				# horizontal swipe turns pages, START GAME on page 7
+				# launches a run and marks the guide seen.
+				ui_manager.show_screen("pilot_guide")
+				var guide := ui_manager.get_screen("pilot_guide") as PilotGuideScreen
+				var ok := guide != null and guide._page_index == 0
+				for i in range(6):
+					guide._next_button.pressed.emit()
+				ok = ok and guide._page_index == 6 and guide._next_button.text.contains("START GAME")
+				guide._prev_button.pressed.emit()
+				ok = ok and guide._page_index == 5
+				# Horizontal swipe: left = next page, right = back.
+				_smoke_finger_drag(guide, guide._scroll.get_global_rect().get_center(), guide._scroll.get_global_rect().get_center() + Vector2(-200, 0))
+				ok = ok and guide._page_index == 6
+				_smoke_finger_drag(guide, guide._scroll.get_global_rect().get_center(), guide._scroll.get_global_rect().get_center() + Vector2(200, 0))
+				ok = ok and guide._page_index == 5
+				guide._next_button.pressed.emit()
+				guide._next_button.pressed.emit()
+				var started := GameManager.state == GameManager.State.PLAYING
+				var seen := bool(SaveManager.load_data().get("player", {}).get("pilot_guide_seen", false))
+				if ok and started and seen:
+					print("[SmokeTest] PASS pilot guide replay: 7 pages, PREVIOUS, swipe turns pages, START GAME launches run")
+				else:
+					print("[SmokeTest] FAIL pilot guide replay (ok %s started %s seen %s page %d state %s)" % [ok, started, seen, guide._page_index, GameManager.state])
+				_on_ui_quit_to_menu_requested()
+				_smoke_step = 112
+		112:
+			if _smoke_timer >= 91.4:
+				# Job 2 — Enemy Database: every entry present, stats
+				# match the LIVE config (same scenes/constants the
+				# game plays with), hits/TTK math correct, and the
+				# not-implemented note lists only what is really
+				# missing (Elite + unused art) — Bombers and
+				# Interceptors are implemented now, so they are
+				# entries, not a note. Enemy Fleet: 20 entries
+				# (10 fighters incl. carrier, 7 bosses, 3 asteroids).
+				ui_manager.show_screen("enemy_database")
+				var db := ui_manager.get_screen("enemy_database") as EnemyDatabaseScreen
+				var entries: Array = db._entries if db != null else []
+				var ok := entries.size() == 20
+				var drone := {}
+				var gunner := {}
+				var boss_classic := {}
+				var boss_omega := {}
+				var carrier := {}
+				var boss_count := 0
+				for e in entries:
+					match str(e.get("id", "")):
+						"drone":
+							drone = e
+						"gunner":
+							gunner = e
+						"boss_classic":
+							boss_classic = e
+						"boss_omega":
+							boss_omega = e
+						"carrier":
+							carrier = e
+					if bool(e.get("boss", false)):
+						boss_count += 1
+				var drone_scene := load("res://scenes/enemies/drone.tscn").instantiate() as EnemyBase
+				var live_drone_hp := int(drone_scene.max_hp)
+				drone_scene.queue_free()
+				if drone.is_empty() or int(drone["hp"]) != live_drone_hp:
+					ok = false
+				if gunner.is_empty() or not is_equal_approx(float(gunner["fire_interval"]), Gunner.FIRE_INTERVAL):
+					ok = false
+				if boss_classic.is_empty() or int(boss_classic["hp"]) != Boss.BASE_HP:
+					ok = false
+				if boss_omega.is_empty() or int(boss_omega["hp"]) != 200:
+					ok = false
+				if carrier.is_empty() or int(carrier["hp"]) != 10:
+					ok = false
+				if boss_count != 7:
+					ok = false
+				if not drone.is_empty():
+					var dmg := ProgressionManager.get_weapon_damage()
+					var interval := ProgressionManager.get_fire_interval()
+					var hits := EnemyDatabase.hits_to_destroy(int(drone["hp"]), dmg)
+					var ttk := EnemyDatabase.estimated_ttk(int(drone["hp"]), dmg, interval)
+					if int(drone["hits"]) != hits or not is_equal_approx(float(drone["ttk"]), ttk) or ttk <= 0.0 or ttk > 30.0:
+						ok = false
+				var note := db != null and _smoke_has_label_text(db, "Elite") and not _smoke_has_label_text(db, "Bombers")
+				var cats := db != null and _smoke_has_label_text(db, "STANDARD FIGHTERS") and _smoke_has_label_text(db, "ADVANCED FIGHTERS") and _smoke_has_label_text(db, "CARRIERS") and _smoke_has_label_text(db, "BOSSES") and _smoke_has_label_text(db, "HAZARDS")
+				if ok and note and cats:
+					print("[SmokeTest] PASS enemy database: 20 entries, stats match live config (drone HP %d, gunner interval %.1fs, classic HP %d, omega HP 200, carrier HP 10, 7 bosses), hits/TTK math correct" % [live_drone_hp, Gunner.FIRE_INTERVAL, Boss.BASE_HP])
+				else:
+					print("[SmokeTest] FAIL enemy database (entries %d ok %s note %s cats %s bosses %d)" % [entries.size(), ok, note, cats, boss_count])
+				_smoke_step = 113
+		113:
+			if _smoke_timer >= 91.8:
+				# Job 2 — Credits: old lines gone, BenCraft-IO credited
+				# as creator, exact verified URLs present, three link
+				# buttons exist and are visible, no repo link.
+				ui_manager.show_screen("credits")
+				var screen := ui_manager.get_screen("credits") as CreditsScreen
+				var old_gone := not _smoke_has_label_text(screen, "Ruhi (Muse) with Ben") and not _smoke_has_label_text(screen, "original works")
+				var created := _smoke_has_label_text(screen, "Created By BenCraft-IO")
+				var urls_ok := screen != null and str(CreditsScreen.SOCIAL_URLS["github"]) == "https://github.com/BenCraft-IO" and str(CreditsScreen.SOCIAL_URLS["x"]) == "https://x.com/benjiralahi" and str(CreditsScreen.SOCIAL_URLS["telegram"]) == "https://t.me/benjiralahi" and not CreditsScreen.SOCIAL_URLS.has("repo")
+				var links_ok := screen != null and screen._link_buttons.has("github") and screen._link_buttons.has("x") and screen._link_buttons.has("telegram") and not screen._link_buttons.has("repo")
+				if links_ok:
+					for key in ["github", "x", "telegram"]:
+						var b := screen._link_buttons[key] as Button
+						if b == null or not b.visible:
+							links_ok = false
+				if old_gone and created and urls_ok and links_ok:
+					print("[SmokeTest] PASS credits: BenCraft-IO as creator, old lines gone, exact GitHub/X/Telegram URLs, 3 link buttons, no repo link")
+				else:
+					print("[SmokeTest] FAIL credits (old_gone %s created %s urls_ok %s links_ok %s)" % [old_gone, created, urls_ok, links_ok])
+				_smoke_step = 114
+		114:
+			if _smoke_timer >= 92.2:
+				# Job 1 — Back navigation: the fixed header Back
+				# button returns to the main menu; ui.go_back() does
+				# the same; on the main menu Back opens the exit
+				# confirmation instead of quitting outright.
+				# (Start from the main menu so the stack is just
+				# [main_menu] — Back pops to the PREVIOUS screen,
+				# which is the menu only when nothing is above it.)
+				ui_manager.show_main_menu()
+				ui_manager.show_screen("settings")
+				var settings := ui_manager.get_screen("settings") as MenuScreen
+				settings.get_back_button().pressed.emit()
+				var back_to_menu := ui_manager.get_current_screen() == "main_menu"
+				ui_manager.show_screen("settings")
+				ui_manager.go_back()
+				var go_back_ok := ui_manager.get_current_screen() == "main_menu"
+				ui_manager.go_back()
+				var confirm := ui_manager.is_quit_confirm_visible()
+				if confirm:
+					ui_manager.go_back()
+				if back_to_menu and go_back_ok and confirm and not ui_manager.is_quit_confirm_visible():
+					print("[SmokeTest] PASS back navigation: header Back -> menu, go_back -> menu, menu Back -> quit confirm")
+				else:
+					print("[SmokeTest] FAIL back navigation (header %s go_back %s confirm %s)" % [back_to_menu, go_back_ok, confirm])
+				_smoke_step = 115
+		115:
+			if _smoke_timer >= 92.6:
+				# Shield regression (2026-12-09, Ben's report: a
+				# collected shield had no effect): clean slate like
+				# step 91, no shield from progression, then a real
+				# SHIELD power-up dropped on the player.
+				_spawner.stop()
+				_spawner.clear_all()
+				_enemy_bullet_pool.release_all()
+				if _asteroid != null and is_instance_valid(_asteroid):
+					_asteroid.queue_free()
+					_asteroid = null
+				_clear_boss()
+				GameManager.auto_fire = false
+				GameManager.reset_run()
+				GameManager.set_state(GameManager.State.PLAYING)
+				player.reset_player(_player_spawn_position())
+				player.shield_charges = 0
+				player.set_shield(false)
+				var shield_pu := POWERUP_SCENE.instantiate() as Powerup
+				add_child(shield_pu)
+				shield_pu.setup(Powerup.Type.SHIELD, player.global_position)
+				_smoke_step = 116
+		116:
+			if _smoke_timer >= 93.0:
+				# (a) Collecting the shield grants a charge and
+				# shows the ring; a hit while shielded costs no
+				# life and consumes the charge.
+				var collected := player.shield_charges == 1 and player.shield_ring.visible
+				player.debug_clear_invulnerability()
+				player.take_hit()
+				if collected and GameManager.lives == 5 and player.shield_charges == 0 and not player.shield_ring.visible:
+					print("[SmokeTest] PASS shield: SHIELD collected (1 charge, ring on), hit absorbed, no life lost, charge consumed")
+				else:
+					print("[SmokeTest] FAIL shield absorb (collected %s, lives %d, charges %d, ring %s)" % [collected, GameManager.lives, player.shield_charges, player.shield_ring.visible])
+				_smoke_step = 117
+		117:
+			if _smoke_timer >= 93.4:
+				# (b) After the charge is consumed, the next hit
+				# costs a life — the shield properly breaks.
+				player.debug_clear_invulnerability()
+				player.take_hit()
+				if GameManager.lives == 4 and player.is_respawning():
+					print("[SmokeTest] PASS shield: next hit after the charge is spent costs a life (5 -> 4, ship respawns)")
+				else:
+					print("[SmokeTest] FAIL shield break (lives %d, respawning %s)" % [GameManager.lives, player.is_respawning()])
+				_smoke_step = 118
+		118:
+			if _smoke_timer >= 93.8:
+				# (c) Root-cause regression: a shield collected
+				# while the ship is hidden for the respawn used to
+				# be wiped by finish_respawn re-applying the
+				# run-start loadout. Drop one on the hidden ship.
+				var shield_hide := POWERUP_SCENE.instantiate() as Powerup
+				add_child(shield_hide)
+				shield_hide.setup(Powerup.Type.SHIELD, player.global_position)
+				_smoke_step = 119
+		119:
+			if _smoke_timer >= 94.2:
+				# Collected while hidden (charge granted, ring on
+				# even though the ship itself is hidden).
+				if player.shield_charges == 1:
+					print("[SmokeTest] PASS shield: collected during the respawn hide (1 charge)")
+				else:
+					print("[SmokeTest] FAIL shield respawn-hide collection (charges %d)" % player.shield_charges)
+				_smoke_step = 120
+		120:
+			if _smoke_timer >= 95.4:
+				# The respawn (0.9 s timer from step 117) has
+				# finished by now: the charge must SURVIVE it, and
+				# the next hit must be absorbed, not cost a life.
+				var kept := player.shield_charges == 1 and player.shield_ring.visible and player.visible and not player.is_respawning() and GameManager.lives == 4
+				player.debug_clear_invulnerability()
+				player.take_hit()
+				if kept and GameManager.lives == 4 and player.shield_charges == 0:
+					print("[SmokeTest] PASS shield: charge survives respawn and absorbs the next hit (lives stay 4)")
+				else:
+					print("[SmokeTest] FAIL shield respawn survival (kept %s, lives %d, charges %d)" % [kept, GameManager.lives, player.shield_charges])
+				_smoke_step = 121
+		121:
+			if _smoke_timer >= 95.8:
+				# (d) The other power-ups, one sweep through the
+				# real area path: HEAL (lives 4 -> 5), COIN +50,
+				# GEM +100 XP, STAR +250 score, MAGNET (attraction
+				# on — no coins; the old +150-coin bonus is gone),
+				# RAPID (rapid fire on).
+				_smoke_shield_coins0 = GameManager.coins
+				_smoke_shield_xp0 = GameManager.xp
+				_smoke_shield_score0 = GameManager.score
+				for pu_type in [Powerup.Type.HEAL, Powerup.Type.COIN, Powerup.Type.GEM, Powerup.Type.STAR, Powerup.Type.MAGNET, Powerup.Type.RAPID]:
+					var pu := POWERUP_SCENE.instantiate() as Powerup
+					add_child(pu)
+					pu.setup(pu_type, player.global_position)
+				_smoke_step = 122
+		122:
+			if _smoke_timer >= 96.2:
+				if GameManager.lives == 5 and GameManager.coins == _smoke_shield_coins0 + 50 and GameManager.xp == _smoke_shield_xp0 + 100 and GameManager.score == _smoke_shield_score0 + 250 and player.is_rapid_fire() and player.is_magnet_active():
+					print("[SmokeTest] PASS power-ups: HEAL 4->5 lives, COIN +50, GEM +100 XP, STAR +250 score, MAGNET attraction on, RAPID on")
+				else:
+					print("[SmokeTest] FAIL power-up sweep (lives %d, coins %d vs %d+50, xp %d vs %d+100, score %d vs %d+250, rapid %s, magnet %s)" % [GameManager.lives, GameManager.coins, _smoke_shield_coins0, GameManager.xp, _smoke_shield_xp0, GameManager.score, _smoke_shield_score0, player.is_rapid_fire(), player.is_magnet_active()])
+				GameManager.auto_fire = true
+				_smoke_step = 123
+		123:
+			if _smoke_timer >= 96.6:
+				# Enemy Fleet: pin wave 8 (carrier gate open, every
+				# type available) and spawn each new enemy through
+				# the real spawner path. HP is checked against the
+				# live wave scaling (base x (1 + 10% x 7) on NORMAL),
+				# score and sprite against the scene/registry.
+				# The player is invulnerable so the new fire
+				# patterns can't kill it mid-suite.
+				_spawner.start_at_wave(8)
+				if player != null and is_instance_valid(player):
+					player.debug_set_invulnerable(30.0)
+				var fleet_bases := {"raider": 2, "viper": 2, "marauder": 3, "phantom": 4, "bomber": 3, "interceptor": 1, "carrier": 10}
+				var fleet_scores := {"raider": 150, "viper": 175, "marauder": 300, "phantom": 400, "bomber": 300, "interceptor": 200, "carrier": 500}
+				var fleet_sprites := {"raider": "res://assets/enemies/fighters/s1_fighter_04.png", "viper": "res://assets/enemies/fighters/s2_fighter_01.png", "marauder": "res://assets/enemies/advanced/s1_advanced_02.png", "phantom": "res://assets/enemies/advanced/s2_advanced_01.png", "bomber": "res://assets/ships/enemies/bomber.png", "interceptor": "res://assets/ships/enemies/interceptor.png", "carrier": "res://assets/enemies/carriers/carrier_01.png"}
+				var hp_mult := GameManager.get_enemy_hp_multiplier() * (1.0 + Spawner.WAVE_HP_SCALE_PER_WAVE * float(_spawner.get_wave() - 1))
+				var fleet_ok := true
+				var fleet_detail := ""
+				for type in fleet_bases.keys():
+					var enemy := _spawner.debug_spawn_typed(type)
+					if enemy == null or not is_instance_valid(enemy):
+						fleet_ok = false
+						fleet_detail += "%s did not spawn; " % type
+						continue
+					var expected_hp := maxi(1, int(round(float(fleet_bases[type]) * hp_mult)))
+					var sprite := enemy.get_node_or_null("Visual/ShipSprite") as Sprite2D
+					var sprite_ok := sprite != null and sprite.texture != null and sprite.texture.resource_path == str(fleet_sprites[type])
+					if enemy.hp != expected_hp or enemy.score_value != int(fleet_scores[type]) or not sprite_ok:
+						fleet_ok = false
+						fleet_detail += "%s hp %d (want %d) score %d sprite %s; " % [type, enemy.hp, expected_hp, enemy.score_value, sprite.texture.resource_path if sprite != null and sprite.texture != null else "none"]
+				# Carrier cap: a second carrier degrades to a gunner.
+				if _spawner.active_carrier_count() != 1:
+					fleet_ok = false
+					fleet_detail += "carrier count %d (want 1); " % _spawner.active_carrier_count()
+				var second_carrier := _spawner.debug_spawn_typed("carrier")
+				if second_carrier == null or not (second_carrier is Gunner):
+					fleet_ok = false
+					fleet_detail += "2nd carrier did not fall back to gunner; "
+				if fleet_ok:
+					print("[SmokeTest] PASS enemy fleet: raider/viper/marauder/phantom/bomber/interceptor/carrier spawn with scaled HP, correct score + sprites; carrier cap 1 enforced (2nd -> gunner)")
+				else:
+					print("[SmokeTest] FAIL enemy fleet (%s)" % fleet_detail)
+				# Clear the field so the boss sweep starts clean.
+				for node in get_tree().get_nodes_in_group("enemies"):
+					var enemy := node as EnemyBase
+					if enemy != null and is_instance_valid(enemy):
+						enemy.take_hit(999, enemy.global_position)
+				_smoke_step = 124
+		124:
+			if _smoke_timer >= 97.2:
+				# Enemy Fleet: every one of the 7 bosses is
+				# encounterable via debug spawn — id, name, HP,
+				# phase count, score and sprite all match the def.
+				var boss_specs := [
+					["classic", "CLASSIC", 60, 2, 1000],
+					["overlord", "THE OVERLORD", 80, 2, 1500],
+					["destroyer", "THE DESTROYER", 100, 2, 2000],
+					["voidlord", "THE VOID LORD", 120, 2, 2500],
+					["ravager", "THE RAVAGER", 140, 2, 3000],
+					["eclipse", "THE ECLIPSE", 160, 2, 3500],
+					["omega", "THE OMEGA", 200, 3, 5000],
+				]
+				var bosses_ok := true
+				var bosses_detail := ""
+				var boss_idx := 0
+				for spec in boss_specs:
+					var drones_before := 0
+					for node in get_tree().get_nodes_in_group("enemies"):
+						if node is Drone:
+							drones_before += 1
+					var boss := debug_spawn_boss_by_id(str(spec[0]))
+					if boss == null or not is_instance_valid(boss):
+						bosses_ok = false
+						bosses_detail += "%s did not spawn; " % spec[0]
+						boss_idx += 1
+						continue
+					var sprite := boss.get_node_or_null("Visual/ShipSprite") as Sprite2D
+					var sprite_path := sprite.texture.resource_path if sprite != null and sprite.texture != null else "none"
+					var want_sprite := "res://assets/enemies/bosses/%s.png" % spec[0]
+					if boss.get_boss_id() != str(spec[0]) or boss.get_boss_name() != str(spec[1]) or boss.hp != int(spec[2]) or boss.phase != 1 or boss.get_phase_count() != int(spec[3]) or boss.score_value != int(spec[4]) or sprite_path != want_sprite:
+						bosses_ok = false
+						bosses_detail += "%s id %s name %s hp %d phase %d/%d score %d sprite %s; " % [spec[0], boss.get_boss_id(), boss.get_boss_name(), boss.hp, boss.phase, boss.get_phase_count(), boss.score_value, sprite_path]
+					# Boss escort: 2 + (boss_index % 3) drones at entry.
+					var drones_after := 0
+					for node in get_tree().get_nodes_in_group("enemies"):
+						if node is Drone:
+							drones_after += 1
+					if drones_after - drones_before != 2 + (boss_idx % 3):
+						bosses_ok = false
+						bosses_detail += "%s escort %d (want %d); " % [spec[0], drones_after - drones_before, 2 + (boss_idx % 3)]
+					boss_idx += 1
+					_clear_boss()
+					# Clear the escorts too, or the 14-enemy cap
+					# would truncate later bosses' escorts.
+					for node in get_tree().get_nodes_in_group("enemies"):
+						var enemy := node as EnemyBase
+						if enemy != null and is_instance_valid(enemy):
+							enemy.take_hit(999, enemy.global_position)
+				if bosses_ok:
+					print("[SmokeTest] PASS all 7 bosses spawn by id (Classic 60 HP … Omega 200 HP, 3 phases, 5000 score) with def names, phases and sprites")
+				else:
+					print("[SmokeTest] FAIL boss sweep (%s)" % bosses_detail)
+				_smoke_step = 125
+		125:
+			if _smoke_timer >= 97.8:
+				# Enemy Fleet: Omega phase transitions with attack
+				# changes — 200 -> 132 (66%) is phase 2
+				# (spiral + summon), 132 -> 66 (33%) is phase 3
+				# (radial + stream + spread). Each transition
+				# banners with the boss name.
+				var omega := debug_spawn_boss_by_id("omega")
+				if omega == null or not is_instance_valid(omega):
+					print("[SmokeTest] FAIL omega did not spawn for phase test")
+					_smoke_step = 126
+				else:
+					var omega_ok := true
+					var omega_detail := ""
+					for i in 68:
+						if is_instance_valid(omega):
+							omega.take_hit(1, omega.global_position)
+					if not is_instance_valid(omega) or omega.phase != 2 or omega.hp != 132 or not ("spiral" in omega.get_active_attacks() and "summon" in omega.get_active_attacks()):
+						omega_ok = false
+						omega_detail += "P2 phase %d hp %d attacks %s; " % [omega.phase if is_instance_valid(omega) else -1, omega.hp if is_instance_valid(omega) else -1, omega.get_active_attacks() if is_instance_valid(omega) else []]
+					elif not (ui_manager.hud.banner_visible() and "THE OMEGA ENRAGED" in ui_manager.hud.banner_text() and "PHASE 2" in ui_manager.hud.banner_text()):
+						omega_ok = false
+						omega_detail += "P2 banner '%s'; " % ui_manager.hud.banner_text()
+					for i in 66:
+						if is_instance_valid(omega):
+							omega.take_hit(1, omega.global_position)
+					if not is_instance_valid(omega) or omega.phase != 3 or omega.hp != 66 or not ("radial" in omega.get_active_attacks() and "aimed_stream" in omega.get_active_attacks() and "aimed_spread" in omega.get_active_attacks()):
+						omega_ok = false
+						omega_detail += "P3 phase %d hp %d attacks %s; " % [omega.phase if is_instance_valid(omega) else -1, omega.hp if is_instance_valid(omega) else -1, omega.get_active_attacks() if is_instance_valid(omega) else []]
+					elif not (ui_manager.hud.banner_visible() and "THE OMEGA ENRAGED" in ui_manager.hud.banner_text() and "PHASE 3" in ui_manager.hud.banner_text()):
+						omega_ok = false
+						omega_detail += "P3 banner '%s'; " % ui_manager.hud.banner_text()
+					if omega_ok:
+						print("[SmokeTest] PASS omega phases: 200 -> 132 phase 2 (spiral + summon), 132 -> 66 phase 3 (radial + stream + spread), named enraged banners")
+					else:
+						print("[SmokeTest] FAIL omega phases (%s)" % omega_detail)
+					_smoke_step = 126
+		126:
+			if _smoke_timer >= 98.4:
+				# Enemy Fleet: HUD shows the boss NAME + phase, and
+				# the tiered defeat award pays out (Omega tier 6:
+				# 1250 score / 125 coins / 250 XP). Then Classic
+				# proves the 50% phase change with its named banner.
+				var hud := ui_manager.hud
+				var hud_ok := hud.boss_bar_visible() and _smoke_has_label_text(hud, "THE OMEGA") and _smoke_has_label_text(hud, "PHASE 3") and hud.get_boss_bar_max() == 200.0
+				if hud_ok:
+					print("[SmokeTest] PASS boss HUD: 'THE OMEGA' title + PHASE 3 label, bar max 200")
+				else:
+					print("[SmokeTest] FAIL boss HUD (visible %s, title %s, phase label %s, max %.0f)" % [hud.boss_bar_visible(), _smoke_has_label_text(hud, "THE OMEGA"), _smoke_has_label_text(hud, "PHASE 3"), hud.get_boss_bar_max()])
+				if _boss != null and is_instance_valid(_boss):
+					_boss.take_hit(999, _boss.global_position)
+					if _last_boss_award.get("score", 0) == 1250 and _last_boss_award.get("coins", 0) == 125 and _last_boss_award.get("xp", 0) == 250:
+						print("[SmokeTest] PASS boss tier award: Omega tier 6 pays 1250 score / 125 coins / 250 XP")
+					else:
+						print("[SmokeTest] FAIL boss tier award (%s)" % _last_boss_award)
+				else:
+					print("[SmokeTest] FAIL omega missing for tier award check")
+				var classic := debug_spawn_boss_by_id("classic")
+				if classic != null and is_instance_valid(classic):
+					for i in 30:
+						if is_instance_valid(classic):
+							classic.take_hit(1, classic.global_position)
+					if classic.phase == 2 and is_equal_approx(classic.current_burst_interval(), 1.8) and ui_manager.hud.banner_visible() and "CLASSIC ENRAGED" in ui_manager.hud.banner_text():
+						print("[SmokeTest] PASS classic phase 2 at 50%% HP (burst interval 1.8, 'CLASSIC ENRAGED' banner)")
+					else:
+						print("[SmokeTest] FAIL classic phase 2 (phase %d, burst %.2f, banner '%s')" % [classic.phase, classic.current_burst_interval(), ui_manager.hud.banner_text()])
+					_clear_boss()
+				else:
+					print("[SmokeTest] FAIL classic did not spawn for phase check")
+				_smoke_step = 127
+		127:
+			if _smoke_timer >= 99.0:
+				# Enemy Fleet: all 7 formation kinds spawn the
+				# right member count, every member inside the
+				# visible rect (100 px tolerance at the top edge,
+				# where formations enter). Each formation gets a
+				# fresh wave-8 budget so the count is exact.
+				var formation_specs := [["line", 3], ["v", 5], ["diamond", 5], ["surround", 6], ["twin-wing", 6], ["drone_ring", 6], ["mixed_advanced", 4]]
+				var formations_ok := true
+				var formations_detail := ""
+				var rect := ViewportUtil.visible_world_rect(get_viewport()).grow(100.0)
+				for spec in formation_specs:
+					_spawner.start_at_wave(8)
+					_spawner.clear_all()
+					var members := _spawner.spawn_formation(str(spec[0]))
+					if members.size() != int(spec[1]):
+						formations_ok = false
+						formations_detail += "%s spawned %d (want %d); " % [spec[0], members.size(), int(spec[1])]
+						continue
+					for enemy in members:
+						if not rect.has_point(enemy.global_position):
+							formations_ok = false
+							formations_detail += "%s member outside visible rect at %s; " % [spec[0], enemy.global_position]
+				if formations_ok:
+					print("[SmokeTest] PASS formations: line 3, V 5, diamond 5, surround 6, twin-wing 6, drone ring 6, mixed advanced 4 — all inside the visible rect")
+				else:
+					print("[SmokeTest] FAIL formations (%s)" % formations_detail)
+				_smoke_step = 128
+		128:
+			if _smoke_timer >= 99.8:
+				# Enemy Fleet: the summon hook, both ends. First the
+				# direct path — spawn_drones_at(2) adds exactly 2
+				# tracked drones. Then a live carrier, left alone
+				# with the spawner stopped and auto-fire off, must
+				# launch 2 drones on its own timer (first launch
+				# 2.5 s after it comes on screen).
+				_spawner.stop()
+				GameManager.auto_fire = false
+				_spawner.clear_all()
+				var direct := _spawner.spawn_drones_at(2, Vector2(get_viewport().get_visible_rect().size.x * 0.5, 120.0))
+				if direct.size() == 2:
+					print("[SmokeTest] PASS summon hook: spawn_drones_at(2) adds 2 tracked drones")
+				else:
+					print("[SmokeTest] FAIL summon hook: spawn_drones_at(2) added %d" % direct.size())
+				for enemy in direct:
+					if is_instance_valid(enemy):
+						enemy.take_hit(999, enemy.global_position)
+				var carrier := _spawner.debug_spawn_typed("carrier") as Carrier
+				if carrier == null or not is_instance_valid(carrier):
+					print("[SmokeTest] FAIL carrier did not spawn for launch test")
+				else:
+					print("[SmokeTest] carrier spawned for launch test (launch in ~2.5 s once on screen)")
+				_smoke_step = 129
+		129:
+			if _smoke_timer >= 104.3:
+				# Carrier launch: exactly the 2 drones it launches
+				# (the direct ones from step 128 were killed, the
+				# spawner is stopped, auto-fire is off — so any
+				# drones here came from the carrier). Bounded wait
+				# (to 107.0 s) instead of a fixed gate: the launch
+				# is ~3.8 s after the spawn, but headless frame
+				# hitches can lag physics behind the smoke timer,
+				# and a fixed 4.5 s gate failed on that race once
+				# (same pattern as the step-22 boss-fire wait).
+				var launched := 0
+				for node in get_tree().get_nodes_in_group("enemies"):
+					if node is Drone:
+						launched += 1
+				if launched == 2:
+					print("[SmokeTest] PASS carrier launch: 2 drones launched on its own timer via the summon hook")
+					for node in get_tree().get_nodes_in_group("enemies"):
+						var enemy := node as EnemyBase
+						if enemy != null and is_instance_valid(enemy):
+							enemy.take_hit(999, enemy.global_position)
+					GameManager.auto_fire = true
+					_spawner.start()
+					_smoke_step = 130
+				elif _smoke_timer >= 107.0:
+					print("[SmokeTest] FAIL carrier launch (drones %d, want 2)" % launched)
+					for node in get_tree().get_nodes_in_group("enemies"):
+						var enemy := node as EnemyBase
+						if enemy != null and is_instance_valid(enemy):
+							enemy.take_hit(999, enemy.global_position)
+					GameManager.auto_fire = true
+					_spawner.start()
+					_smoke_step = 130
+		130:
+			if _smoke_timer >= 107.4:
+				# Destruction Guide (2026-12-09): the per-level hit
+				# table on each card matches
+				# EnemyDatabase.hits_to_destroy at the REAL damage
+				# values from damage_at_laser_level (no upgrade /
+				# current / maxed laser), for 3 enemy types; a boss
+				# card shows its phase + weakness text and its nova
+				# bomb count; and the fixed Back button still
+				# returns to the main menu.
+				ui_manager.show_screen("enemy_database")
+				var db := ui_manager.get_screen("enemy_database") as EnemyDatabaseScreen
+				var entries: Array = db._entries if db != null else []
+				var guide_ok := entries.size() == 20
+				var guide_detail := ""
+				var check_ids := ["drone", "phantom", "carrier"]
+				var want_levels: Array[int] = [0]
+				var cur_laser := ProgressionManager.get_upgrade_level("laser_damage")
+				if cur_laser != 0:
+					want_levels.append(cur_laser)
+				var max_laser := EnemyDatabase.laser_max_level()
+				if max_laser > 0 and max_laser != cur_laser:
+					want_levels.append(max_laser)
+				var boss_classic := {}
+				for e in entries:
+					if str(e.get("id", "")) == "boss_classic":
+						boss_classic = e
+					if not (str(e.get("id", "")) in check_ids):
+						continue
+					var hp := int(e.get("hp", 1))
+					var rows: Array = e.get("hits_by_level", [])
+					if rows.size() != want_levels.size():
+						guide_ok = false
+						guide_detail += "%s rows %d want %d; " % [str(e.get("id", "")), rows.size(), want_levels.size()]
+						continue
+					for i in rows.size():
+						var row: Dictionary = rows[i]
+						var dmg := EnemyDatabase.damage_at_laser_level(int(want_levels[i]))
+						var want_hits := EnemyDatabase.hits_to_destroy(hp, dmg)
+						if int(row.get("laser_level", -1)) != int(want_levels[i]) or int(row.get("damage", -1)) != dmg or int(row.get("hits", -1)) != want_hits:
+							guide_ok = false
+							guide_detail += "%s Lv%d dmg %s (want %d) hits %s (want %d); " % [str(e.get("id", "")), int(want_levels[i]), str(row.get("damage", "?")), dmg, str(row.get("hits", "?")), want_hits]
+				var classic_bombs_ok := not boss_classic.is_empty() and int(boss_classic.get("nova_bombs", -1)) == EnemyDatabase.hits_to_destroy(int(boss_classic.get("hp", 60)), EnemyDatabase.BOMB_DAMAGE_BOSS)
+				if not classic_bombs_ok:
+					guide_ok = false
+					guide_detail += "classic nova_bombs %s; " % str(boss_classic.get("nova_bombs", "?"))
+				var guide_text_ok := db != null and _smoke_has_label_text(db, "HOW TO DESTROY IT") and _smoke_has_label_text(db, "Nova bomb") and _smoke_has_label_text(db, "Ram:") and _smoke_has_label_text(db, "First appears: wave") and _smoke_has_label_text(db, "No scripted weakness")
+				var boss_text_ok := db != null and _smoke_has_label_text(db, "Phase 1") and _smoke_has_label_text(db, "Weakness")
+				if guide_ok and guide_text_ok and boss_text_ok:
+					print("[SmokeTest] PASS destruction guide: per-level hits match live weapon math for drone/phantom/carrier (laser levels %s), classic nova bombs %d, boss phase + weakness text shown" % [want_levels, int(boss_classic.get("nova_bombs", 0))])
+				else:
+					print("[SmokeTest] FAIL destruction guide (guide_ok %s text %s boss_text %s detail '%s')" % [guide_ok, guide_text_ok, boss_text_ok, guide_detail])
+				# Fixed Back still works after the guide change.
+				var db_screen := db as MenuScreen
+				db_screen.get_back_button().pressed.emit()
+				if ui_manager.get_current_screen() == "main_menu":
+					print("[SmokeTest] PASS enemy database Back button returns to main menu after guide change")
+				else:
+					print("[SmokeTest] FAIL enemy database Back button (current %s)" % ui_manager.get_current_screen())
+				_smoke_step = 131
+		131:
+			if _smoke_timer >= 108.0:
+				# Power-up regressions (2026-12-09, Ben's report:
+				# shield + magnet still broken in v7) — real
+				# collisions, not direct take_hit calls. Clean
+				# slate like step 115, then a real SHIELD pickup
+				# and a real approaching enemy bullet (the
+				# production fire path, not spawned on top).
+				_spawner.stop()
+				_spawner.clear_all()
+				_enemy_bullet_pool.release_all()
+				_powerup_pool.release_all()
+				if _asteroid != null and is_instance_valid(_asteroid):
+					_asteroid.queue_free()
+					_asteroid = null
+				_clear_boss()
+				GameManager.auto_fire = false
+				GameManager.reset_run()
+				GameManager.set_state(GameManager.State.PLAYING)
+				player.reset_player(_player_spawn_position())
+				player.shield_charges = 0
+				player.set_shield(false)
+				var shield_pu := POWERUP_SCENE.instantiate() as Powerup
+				add_child(shield_pu)
+				shield_pu.setup(Powerup.Type.SHIELD, player.global_position)
+				_smoke_step = 132
+		132:
+			if _smoke_timer >= 108.4:
+				# The shield must be collected (1 charge, ring
+				# on); then a real bullet fired from 260 px above.
+				player.debug_clear_invulnerability()
+				if player.shield_charges == 1:
+					spawn_enemy_bullet(player.global_position + Vector2(0, -260), Vector2.DOWN, 320.0)
+				_smoke_step = 133
+		133:
+			if _smoke_timer >= 109.6:
+				# The approaching bullet (0.7 s flight) must be
+				# ABSORBED: lives stay 5, charge consumed.
+				if GameManager.lives == 5 and player.shield_charges == 0:
+					print("[SmokeTest] PASS shield: real approaching bullet absorbed (lives stay 5, charge consumed)")
+				else:
+					print("[SmokeTest] FAIL shield real bullet (lives %d, charges %d)" % [GameManager.lives, player.shield_charges])
+				# Re-grant the shield, then a real drone rams the
+				# ship (hp 999 so the ram itself is the damage).
+				var shield_pu2 := POWERUP_SCENE.instantiate() as Powerup
+				add_child(shield_pu2)
+				shield_pu2.setup(Powerup.Type.SHIELD, player.global_position)
+				_smoke_step = 134
+		134:
+			if _smoke_timer >= 110.0:
+				player.debug_clear_invulnerability()
+				var ram_drone := DRONE_SCENE.instantiate() as EnemyBase
+				add_child(ram_drone)
+				ram_drone.hp = 999
+				ram_drone.global_position = player.global_position + Vector2(0, -320)
+				_smoke_step = 135
+		135:
+			if _smoke_timer >= 113.2:
+				# The drone drifts 110 px/s from 320 px up: ~2.5 s
+				# to reach the ship. The ram must be ABSORBED.
+				if GameManager.lives == 5 and player.shield_charges == 0:
+					print("[SmokeTest] PASS shield: real drone ram absorbed (lives stay 5, charge consumed)")
+				else:
+					print("[SmokeTest] FAIL shield real ram (lives %d, charges %d)" % [GameManager.lives, player.shield_charges])
+				# Magnet: collect one through the real path, then
+				# a COIN inside the 320 px radius must be pulled
+				# in and a COIN 500 px away must not be.
+				_powerup_pool.release_all()
+				_smoke_pu_mag_coins0 = GameManager.coins
+				var mag_pu := POWERUP_SCENE.instantiate() as Powerup
+				add_child(mag_pu)
+				mag_pu.setup(Powerup.Type.MAGNET, player.global_position)
+				_smoke_step = 136
+		136:
+			if _smoke_timer >= 113.6:
+				var near_coin := POWERUP_SCENE.instantiate() as Powerup
+				add_child(near_coin)
+				near_coin.setup(Powerup.Type.COIN, player.global_position + Vector2(250, -40))
+				var far_coin := POWERUP_SCENE.instantiate() as Powerup
+				add_child(far_coin)
+				far_coin.setup(Powerup.Type.COIN, player.global_position + Vector2(500, -40))
+				_smoke_pu_mag_far0 = far_coin.global_position.distance_to(player.global_position)
+				_smoke_pu_far_coin = far_coin
+				_smoke_step = 137
+		137:
+			if _smoke_timer >= 114.6:
+				# The near coin (250 px) is pulled at 420 px/s, so
+				# it is collected well inside 1 s (+50 coins). The
+				# far coin only falls (70 px/s down) — its distance
+				# must not close.
+				var far_now := -1.0
+				if _smoke_pu_far_coin != null and is_instance_valid(_smoke_pu_far_coin):
+					far_now = _smoke_pu_far_coin.global_position.distance_to(player.global_position)
+				if GameManager.coins == _smoke_pu_mag_coins0 + 50 and player.is_magnet_active() and far_now >= _smoke_pu_mag_far0 - 5.0:
+					print("[SmokeTest] PASS magnet: near coin (250 px) pulled in and collected (+50 coins), far coin (500 px) not pulled (dist %.0f -> %.0f)" % [_smoke_pu_mag_far0, far_now])
+				else:
+					print("[SmokeTest] FAIL magnet (coins %d vs %d+50, active %s, far dist %.0f -> %.0f)" % [GameManager.coins, _smoke_pu_mag_coins0, player.is_magnet_active(), _smoke_pu_mag_far0, far_now])
+				if _smoke_pu_far_coin != null and is_instance_valid(_smoke_pu_far_coin):
+					_smoke_pu_far_coin.queue_free()
+				# LIFE: from 5 lives, a heart grants +1 (6).
+				GameManager.lives = GameManager.STARTING_LIVES
+				var life_pu := POWERUP_SCENE.instantiate() as Powerup
+				add_child(life_pu)
+				life_pu.setup(Powerup.Type.LIFE, player.global_position)
+				_smoke_step = 138
+		138:
+			if _smoke_timer >= 115.0:
+				if GameManager.lives == 6:
+					print("[SmokeTest] PASS LIFE: heart grants +1 life (5 -> 6)")
+				else:
+					print("[SmokeTest] FAIL LIFE grant (lives %d)" % GameManager.lives)
+				# At the cap (7) a heart pays +100 score instead.
+				GameManager.lives = GameManager.MAX_LIVES
+				_smoke_pu_score0 = GameManager.score
+				var life_max := POWERUP_SCENE.instantiate() as Powerup
+				add_child(life_max)
+				life_max.setup(Powerup.Type.LIFE, player.global_position)
+				_smoke_step = 139
+		139:
+			if _smoke_timer >= 115.4:
+				if GameManager.lives == 7 and GameManager.score == _smoke_pu_score0 + 100:
+					print("[SmokeTest] PASS LIFE: at cap 7 the heart pays +100 score, lives stay 7")
+				else:
+					print("[SmokeTest] FAIL LIFE at cap (lives %d, score %d vs %d+100)" % [GameManager.lives, GameManager.score, _smoke_pu_score0])
+				# HEAL restores up to 7 too (6 -> 7).
+				GameManager.lives = 6
+				var heal7 := POWERUP_SCENE.instantiate() as Powerup
+				add_child(heal7)
+				heal7.setup(Powerup.Type.HEAL, player.global_position)
+				_smoke_step = 140
+		140:
+			if _smoke_timer >= 115.8:
+				if GameManager.lives == 7:
+					print("[SmokeTest] PASS HEAL: restores a life up to the 7 cap (6 -> 7)")
+				else:
+					print("[SmokeTest] FAIL HEAL to 7 (lives %d)" % GameManager.lives)
+				# ROCKET: a drone 200 px to the side, 300 px up.
+				# The missile launches straight up and must TURN
+				# toward it (direction.x > 0.2 within 0.5 s).
+				var rocket_drone := DRONE_SCENE.instantiate() as EnemyBase
+				add_child(rocket_drone)
+				rocket_drone.global_position = player.global_position + Vector2(200, -300)
+				var rocket_pu := POWERUP_SCENE.instantiate() as Powerup
+				add_child(rocket_pu)
+				rocket_pu.setup(Powerup.Type.ROCKET, player.global_position)
+				_smoke_step = 141
+		141:
+			if _smoke_timer >= 116.3:
+				var missile: HomingMissile = null
+				for node in get_tree().get_nodes_in_group("homing_missiles"):
+					missile = node as HomingMissile
+				if missile != null and missile.direction.x > 0.2:
+					print("[SmokeTest] PASS missile strike: homing missile turns toward its target (dir %s)" % missile.direction)
+				else:
+					print("[SmokeTest] FAIL missile homing (missile %s)" % ("none" if missile == null else str(missile.direction)))
+				_smoke_step = 142
+		142:
+			if _smoke_timer >= 117.8:
+				# The missile (520 px/s) reaches the drone (~360 px
+				# away) well inside 1.5 s and kills it (10 damage).
+				var drones_left := 0
+				for node in get_tree().get_nodes_in_group("enemies"):
+					if node is Drone:
+						drones_left += 1
+				if drones_left == 0:
+					print("[SmokeTest] PASS missile strike: homing missile destroys its target (10 damage)")
+				else:
+					print("[SmokeTest] FAIL missile damage (drones left %d)" % drones_left)
+				_powerup_pool.release_all()
+				# ROCKET vs boss: the same missile must dent a
+				# boss for exactly 10, never kill it.
+				debug_spawn_boss_by_id("classic")
+				_smoke_step = 143
+		143:
+			if _smoke_timer >= 120.1:
+				# Boss entry (~2.1 s) is done: silence its attacks,
+				# record HP, fire the missile. The hover is checked
+				# over a window — physics can lag the smoke timer,
+				# so a single-frame gate is too tight.
+				if _boss != null and is_instance_valid(_boss) and not _boss._entering:
+					_boss._burst_timer = 99.0
+					_boss._spread_timer = 99.0
+					_boss._stream_timer = 99.0
+					_boss._summon_timer = 99.0
+					_smoke_pu_boss_hp0 = _boss.hp
+					print("[SmokeTest] DIAG missile vs boss: hovered at %.1f s, boss hp %d at %s, player at %s, lives %d" % [_smoke_timer, _boss.hp, _boss.global_position, player.global_position, GameManager.lives])
+					# Boss entry also spawns escort drones (Main
+					# spawns them at boss entry); the missile homes
+					# to the NEAREST enemy, so a stray escort would
+					# eat it instead of the boss. Clear the field so
+					# the boss is the only target — escorts spawn
+					# once, at entry, so none reappear during the
+					# ~1.5 s flight. queue_free does not run the
+					# death path (no drops, no score change).
+					for node in get_tree().get_nodes_in_group("enemies"):
+						if node != _boss and is_instance_valid(node):
+							node.queue_free()
+					for node in get_tree().get_nodes_in_group("asteroids"):
+						if is_instance_valid(node):
+							node.queue_free()
+					var rocket_boss := POWERUP_SCENE.instantiate() as Powerup
+					add_child(rocket_boss)
+					rocket_boss.setup(Powerup.Type.ROCKET, player.global_position)
+					_smoke_step = 144
+				elif _smoke_timer >= 120.8:
+					print("[SmokeTest] FAIL missile vs boss (boss never hovered)")
+					_smoke_step = 144
+		144:
+			if _smoke_timer >= 122.2:
+				# The missile needs ~0.9 s to reach the hovering
+				# boss (470 px away) and deal exactly 10.
+				var missiles_now := get_tree().get_nodes_in_group("homing_missiles").size()
+				if _boss != null and is_instance_valid(_boss) and _boss.hp == _smoke_pu_boss_hp0 - 10:
+					print("[SmokeTest] PASS missile strike vs boss: 10 damage (%d -> %d), boss alive" % [_smoke_pu_boss_hp0, _boss.hp])
+				else:
+					print("[SmokeTest] FAIL missile vs boss (hp %s, want %d; missiles in flight %d, boss at %s, player at %s, lives %d)" % [str(_boss.hp) if _boss != null and is_instance_valid(_boss) else "no boss", _smoke_pu_boss_hp0 - 10, missiles_now, str(_boss.global_position) if _boss != null and is_instance_valid(_boss) else "?", player.global_position, GameManager.lives])
+				# ATOM: two drones + two bullets + the boss.
+				# The atom must clear the screen and cap boss
+				# damage at 10, without touching the manual bomb
+				# cooldown.
+				for k in 2:
+					var d := DRONE_SCENE.instantiate() as EnemyBase
+					add_child(d)
+					d.global_position = player.global_position + Vector2(-260 + k * 520, -300)
+				spawn_enemy_bullet(player.global_position + Vector2(-100, -200), Vector2.DOWN, 320.0)
+				spawn_enemy_bullet(player.global_position + Vector2(100, -200), Vector2.DOWN, 320.0)
+				_smoke_pu_boss_hp0 = _boss.hp if _boss != null and is_instance_valid(_boss) else -1
+				var atom_pu := POWERUP_SCENE.instantiate() as Powerup
+				add_child(atom_pu)
+				atom_pu.setup(Powerup.Type.ATOM, player.global_position)
+				_smoke_step = 145
+		145:
+			if _smoke_timer >= 122.8:
+				var drones_left2 := 0
+				for node in get_tree().get_nodes_in_group("enemies"):
+					if node is Drone:
+						drones_left2 += 1
+				var boss_hp_now := _boss.hp if _boss != null and is_instance_valid(_boss) else -1
+				if drones_left2 == 0 and _enemy_bullet_pool.active_count() == 0 and boss_hp_now == _smoke_pu_boss_hp0 - 10 and boss_hp_now > 0 and special_cooldown_remaining() <= 0.0:
+					print("[SmokeTest] PASS atom nova: screen cleared (drones + bullets gone), boss -10 (%d -> %d, alive), manual bomb cooldown untouched" % [_smoke_pu_boss_hp0, boss_hp_now])
+				else:
+					print("[SmokeTest] FAIL atom nova (drones %d, bullets %d, boss hp %d vs %d-10, cooldown %.1f)" % [drones_left2, _enemy_bullet_pool.active_count(), boss_hp_now, _smoke_pu_boss_hp0, special_cooldown_remaining()])
+				_clear_boss()
+				_powerup_pool.release_all()
+				# WEAPON: +1 run bonus and the bullet damage
+				# follows (base -> base + 1).
+				_smoke_pu_base_dmg = ProgressionManager.get_weapon_damage()
+				var weapon_pu := POWERUP_SCENE.instantiate() as Powerup
+				add_child(weapon_pu)
+				weapon_pu.setup(Powerup.Type.WEAPON, player.global_position)
+				_smoke_step = 146
+		146:
+			if _smoke_timer >= 123.2:
+				if player.run_weapon_bonus == 1 and player.get_run_weapon_damage() == _smoke_pu_base_dmg + 1:
+					print("[SmokeTest] PASS weapon upgrade: +1 run level, bullet damage %d -> %d" % [_smoke_pu_base_dmg, player.get_run_weapon_damage()])
+				else:
+					print("[SmokeTest] FAIL weapon upgrade (bonus %d, run dmg %d vs %d+1)" % [player.run_weapon_bonus, player.get_run_weapon_damage(), _smoke_pu_base_dmg])
+				# At the cap the pickup converts to +250 score.
+				var shop_laser := ProgressionManager.get_upgrade_level("laser_damage")
+				var laser_max := int(ProgressionManager.get_upgrade_def("laser_damage").get("max_level", -1))
+				player.run_weapon_bonus = maxi(0, laser_max - shop_laser)
+				_smoke_pu_score0 = GameManager.score
+				var weapon_max := POWERUP_SCENE.instantiate() as Powerup
+				add_child(weapon_max)
+				weapon_max.setup(Powerup.Type.WEAPON, player.global_position)
+				_smoke_step = 147
+		147:
+			if _smoke_timer >= 123.6:
+				var shop_laser2 := ProgressionManager.get_upgrade_level("laser_damage")
+				var laser_max2 := int(ProgressionManager.get_upgrade_def("laser_damage").get("max_level", -1))
+				if player.run_weapon_bonus == maxi(0, laser_max2 - shop_laser2) and GameManager.score == _smoke_pu_score0 + 250:
+					print("[SmokeTest] PASS weapon upgrade: at the cap the pickup pays +250 score, bonus unchanged")
+				else:
+					print("[SmokeTest] FAIL weapon upgrade at cap (bonus %d, score %d vs %d+250)" % [player.run_weapon_bonus, GameManager.score, _smoke_pu_score0])
+				# A fresh run resets the run bonus — and the gun
+				# level (checked in the Multi-Shot steps below).
+				player.reset_player(_player_spawn_position())
+				_smoke_step = 148
+		148:
+			if _smoke_timer >= 124.0:
+				if player.run_weapon_bonus == 0 and player.gun_level == 1:
+					print("[SmokeTest] PASS run reset: weapon bonus 0 and gun level 1 on a fresh run")
+				else:
+					print("[SmokeTest] FAIL run reset (bonus %d, gun level %d)" % [player.run_weapon_bonus, player.gun_level])
+				# Multi-Shot level 2: collect one, then one volley
+				# must fire exactly 2 bullets at ±16 px.
+				var multi_pu := POWERUP_SCENE.instantiate() as Powerup
+				add_child(multi_pu)
+				multi_pu.setup(Powerup.Type.MULTI, player.global_position)
+				_smoke_step = 149
+		149:
+			if _smoke_timer >= 124.4:
+				if player.gun_level == 2:
+					print("[SmokeTest] PASS multi-shot: pickup raises gun level 1 -> 2")
+				else:
+					print("[SmokeTest] FAIL multi-shot grant (gun level %d)" % player.gun_level)
+				var volley2 := _smoke_fire_volley()
+				if volley2[0] == 2 and volley2[1]:
+					print("[SmokeTest] PASS multi-shot level 2: one volley fires 2 bullets at ±16 px")
+				else:
+					print("[SmokeTest] FAIL multi-shot level 2 volley (count %s, offsets ok %s)" % [str(volley2[0]), str(volley2[1])])
+				var multi_pu2 := POWERUP_SCENE.instantiate() as Powerup
+				add_child(multi_pu2)
+				multi_pu2.setup(Powerup.Type.MULTI, player.global_position)
+				_smoke_step = 150
+		150:
+			if _smoke_timer >= 124.8:
+				if player.gun_level == 3:
+					print("[SmokeTest] PASS multi-shot: pickup raises gun level 2 -> 3")
+				else:
+					print("[SmokeTest] FAIL multi-shot grant (gun level %d)" % player.gun_level)
+				var volley3 := _smoke_fire_volley()
+				if volley3[0] == 3 and volley3[1]:
+					print("[SmokeTest] PASS multi-shot level 3: one volley fires 3 bullets at -30/0/+30 px")
+				else:
+					print("[SmokeTest] FAIL multi-shot level 3 volley (count %s, offsets ok %s)" % [str(volley3[0]), str(volley3[1])])
+				var multi_pu3 := POWERUP_SCENE.instantiate() as Powerup
+				add_child(multi_pu3)
+				multi_pu3.setup(Powerup.Type.MULTI, player.global_position)
+				_smoke_step = 151
+		151:
+			if _smoke_timer >= 125.2:
+				if player.gun_level == 4:
+					print("[SmokeTest] PASS multi-shot: pickup raises gun level 3 -> 4")
+				else:
+					print("[SmokeTest] FAIL multi-shot grant (gun level %d)" % player.gun_level)
+				var volley4 := _smoke_fire_volley()
+				if volley4[0] == 4 and volley4[1]:
+					print("[SmokeTest] PASS multi-shot level 4: one volley fires 4 bullets at -34/-12/+12/+34 px")
+				else:
+					print("[SmokeTest] FAIL multi-shot level 4 volley (count %s, offsets ok %s)" % [str(volley4[0]), str(volley4[1])])
+				if _smoke_has_label_text(ui_manager.hud, "GUN  4/4"):
+					print("[SmokeTest] PASS multi-shot HUD: gun label shows GUN 4/4 at max")
+				else:
+					print("[SmokeTest] FAIL multi-shot HUD gun label (no 'GUN  4/4' shown)")
+				# Pause/resume must NOT remove the gun level.
+				pause_game()
+				var paused_ok := GameManager.state == GameManager.State.PAUSED
+				resume_game()
+				if paused_ok and GameManager.state == GameManager.State.PLAYING and player.gun_level == 4:
+					print("[SmokeTest] PASS multi-shot: pause/resume keeps gun level 4")
+				else:
+					print("[SmokeTest] FAIL multi-shot pause/resume (paused %s, state %s, gun %d)" % [paused_ok, GameManager.state, player.gun_level])
+				_smoke_pu_score0 = GameManager.score
+				var multi_max := POWERUP_SCENE.instantiate() as Powerup
+				add_child(multi_max)
+				multi_max.setup(Powerup.Type.MULTI, player.global_position)
+				_smoke_step = 152
+		152:
+			if _smoke_timer >= 125.6:
+				if player.gun_level == 4 and GameManager.score == _smoke_pu_score0 + 250:
+					print("[SmokeTest] PASS multi-shot: at max (4 guns) a pickup pays +250 score, no 5th gun")
+				else:
+					print("[SmokeTest] FAIL multi-shot at max (gun %d, score %d vs %d+250)" % [player.gun_level, GameManager.score, _smoke_pu_score0])
+				# A fresh run resets to 1 gun.
+				player.reset_player(_player_spawn_position())
+				if player.gun_level == 1:
+					print("[SmokeTest] PASS multi-shot: fresh run resets to 1 gun")
+				else:
+					print("[SmokeTest] FAIL multi-shot reset (gun %d)" % player.gun_level)
+				GameManager.auto_fire = true
+				ui_manager.show_screen("powerup_database")
+				_smoke_step = 153
+		153:
+			if _smoke_timer >= 126.0:
+				var db := ui_manager.get_screen("powerup_database") as PowerupDatabaseScreen
+				var entries: Array = db._entries if db != null else []
+				# The texts are the ones the cards actually render:
+				# names "MULTI-SHOT"/"RED HEART"/"GOLD COIN", effect
+				# lines "Missile strike"/"Nova bomb"/"weapon level".
+				var texts_ok := db != null and _smoke_has_label_text(db, "MULTI-SHOT") and _smoke_has_label_text(db, "Missile strike") and _smoke_has_label_text(db, "Nova bomb") and _smoke_has_label_text(db, "weapon level") and _smoke_has_label_text(db, "RED HEART") and _smoke_has_label_text(db, "GOLD COIN")
+				if entries.size() == Powerup.TYPE_COUNT and entries.size() == 12 and texts_ok:
+					print("[SmokeTest] PASS power-up database: 12 entries (all power-ups incl. Multi-Shot), effect texts shown")
+				else:
+					print("[SmokeTest] FAIL power-up database (entries %d, want 12, texts %s)" % [entries.size(), texts_ok])
+				var db_screen := db as MenuScreen
+				db_screen.get_back_button().pressed.emit()
+				if ui_manager.get_current_screen() == "main_menu":
+					print("[SmokeTest] PASS power-up database Back button returns to main menu")
+				else:
+					print("[SmokeTest] FAIL power-up database Back button (current %s)" % ui_manager.get_current_screen())
+				_smoke_step = 154
+		154:
+			if _smoke_timer >= 126.4:
+				# Ads (2026-12-09): the suite ends on the main menu
+				# (step 153 Back). Ads steps 155-163 run next, then
+				# the suite quits — the ads checks never touch the
+				# gameplay steps above.
+				_smoke_step = 155
+		155:
+			if _smoke_timer >= 126.8:
+				# Ads OFF by default: no rewarded, no interstitial,
+				# and the game-over screen shows no WATCH AD buttons.
+				var ads_off_ok := not AdsManager.is_ads_enabled() and not AdsManager.can_show_rewarded() and not AdsManager.can_show_interstitial() and not AdsManager.try_show_interstitial()
+				ui_manager.show_game_over(100, 200, 50, 3, 5)
+				var go := ui_manager.get_screen("game_over") as GameOverScreen
+				var no_buttons := _smoke_find_button(go, "WATCH AD") == null
+				if ads_off_ok and no_buttons:
+					print("[SmokeTest] PASS ads OFF by default: no rewarded/interstitial, game-over screen shows no WATCH AD buttons")
+				else:
+					print("[SmokeTest] FAIL ads OFF default (enabled %s, rewarded %s, interstitial %s, buttons hidden %s)" % [str(AdsManager.is_ads_enabled()), str(AdsManager.can_show_rewarded()), str(AdsManager.can_show_interstitial()), str(no_buttons)])
+				# Malformed remote config must not enable ads or
+				# crash: bad types/values fall back to safe defaults.
+				AdsManager.apply_remote_config_dict({"ads_enabled": "yes", "interstitial_daily_cap": -5, "ad_coins_value": 50, "promos": [{"title": "", "link": "http://bad"}]}, false)
+				if not AdsManager.is_ads_enabled() and AdsManager.get_interstitial_daily_cap() == 0 and AdsManager.get_ad_coins_value() == 100 and AdsManager.get_promos().is_empty():
+					print("[SmokeTest] PASS ads remote config validation: bad types/values rejected, safe defaults kept")
+				else:
+					print("[SmokeTest] FAIL ads config validation (enabled %s, cap %d, value %d, promos %d)" % [str(AdsManager.is_ads_enabled()), AdsManager.get_interstitial_daily_cap(), AdsManager.get_ad_coins_value(), AdsManager.get_promos().size()])
+				_smoke_step = 156
+		156:
+			if _smoke_timer >= 127.2:
+				# Test mode: remote switch ON, fake adapter, online.
+				AdsManager.apply_remote_config_dict({"ads_enabled": true, "interstitial_daily_cap": 3, "rewarded_coins": 100, "ad_coins_value": 1000, "affiliate_enabled": true, "promos": [{"title": "TEST PROMO", "image": "", "link": "https://example.com/test"}]}, false)
+				AdsManager.enable_test_mode()
+				var go2 := ui_manager.get_screen("game_over") as GameOverScreen
+				go2.refresh_ad_buttons()
+				var life_btn := _smoke_find_button(go2, "WATCH AD: +1 LIFE")
+				var coins_btn := _smoke_find_button(go2, "WATCH AD: +100 COINS")
+				var promos_ok := AdsManager.get_promos().size() == 1 and AdsManager.is_affiliate_enabled()
+				if AdsManager.can_show_rewarded() and life_btn != null and coins_btn != null and promos_ok:
+					print("[SmokeTest] PASS ads ON (test mode): rewarded available, game-over shows life + coins WATCH AD buttons, affiliate promo listed")
+				else:
+					print("[SmokeTest] FAIL ads ON test mode (rewarded %s, life btn %s, coins btn %s, promos %s)" % [str(AdsManager.can_show_rewarded()), str(life_btn != null), str(coins_btn != null), str(promos_ok)])
+				# Main menu renders the promo card when the slot is on.
+				ui_manager.show_main_menu()
+				var mm := ui_manager.get_screen("main_menu") as MainMenuScreen
+				if _smoke_has_label_text(mm, "TEST PROMO"):
+					print("[SmokeTest] PASS affiliate slot: main menu shows the promo card")
+				else:
+					print("[SmokeTest] FAIL affiliate slot: promo card missing from main menu")
+				_smoke_ads_coins0 = int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", 0))
+				_smoke_step = 157
+		157:
+			if _smoke_timer >= 127.6:
+				# Rewarded coins: granted only after completion.
+				if AdsManager.request_rewarded("coins", {"amount": AdsManager.get_rewarded_coins()}):
+					var banked := int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", 0))
+					if banked == _smoke_ads_coins0 + 100:
+						print("[SmokeTest] PASS rewarded coins: +100 coins banked only after the ad completed")
+					else:
+						print("[SmokeTest] FAIL rewarded coins (banked %d vs %d+100)" % [banked, _smoke_ads_coins0])
+				else:
+					print("[SmokeTest] FAIL rewarded coins: request_rewarded refused")
+				_smoke_step = 158
+		158:
+			if _smoke_timer >= 128.0:
+				# Early close and failed load must grant NOTHING.
+				var adapter := AdsManager.get_adapter() as FakeAdAdapter
+				var before := int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", 0))
+				adapter.close_without_reward_next = true
+				AdsManager.request_rewarded("coins", {"amount": 100})
+				var after_close := int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", 0))
+				adapter.fail_next = true
+				AdsManager.request_rewarded("coins", {"amount": 100})
+				var after_fail := int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", 0))
+				if after_close == before and after_fail == before:
+					print("[SmokeTest] PASS rewarded-only-after-completion: early close and failed load grant no coins")
+				else:
+					print("[SmokeTest] FAIL rewarded grant guard (before %d, after close %d, after fail %d)" % [before, after_close, after_fail])
+				_smoke_step = 159
+		159:
+			if _smoke_timer >= 128.4:
+				# Interstitial daily cap: 3 shown, 4th blocked; the
+				# count resets when the date rolls over.
+				AdsManager.reset_daily_for_test()
+				var shown1 := AdsManager.try_show_interstitial()
+				var shown2 := AdsManager.try_show_interstitial()
+				var shown3 := AdsManager.try_show_interstitial()
+				var shown4 := AdsManager.try_show_interstitial()
+				var cap_ok := shown1 and shown2 and shown3 and not shown4 and AdsManager.get_interstitials_today() == 3
+				var yesterday := Time.get_date_string_from_unix_time(Time.get_unix_time_from_system() - 86400)
+				AdsManager.set_daily_for_test(yesterday, 3)
+				var after_rollover := AdsManager.try_show_interstitial()
+				var rollover_ok := after_rollover and AdsManager.get_interstitials_today() == 1
+				if cap_ok and rollover_ok:
+					print("[SmokeTest] PASS interstitial daily cap: 3 shown, 4th blocked, count resets on a new day")
+				else:
+					print("[SmokeTest] FAIL interstitial cap (cap %s, rollover %s, today %d)" % [str(cap_ok), str(rollover_ok), AdsManager.get_interstitials_today()])
+				AdsManager.reset_daily_for_test()
+				_smoke_step = 160
+		160:
+			if _smoke_timer >= 128.8:
+				# Unlock conversion: 5000 coins = 5 ads (1 ad = 1000
+				# coins of value). One ad toward NYX (8 needed) is
+				# progress, not an unlock; 5 ads unlock VULCAN free.
+				var conv_ok := AdsManager.ads_needed_for_cost(5000) == 5 and AdsManager.ads_needed_for_cost(12000) == 12 and AdsManager.ads_needed_for_cost(800) == 1 and AdsManager.ads_needed_for_cost(0) == 0
+				AdsManager.request_rewarded("unlock", {"item_type": "ship", "item_id": "nyx", "ads_needed": 8})
+				var partial_ok := AdsManager.get_unlock_progress("ship", "nyx") == 1 and not ProgressionManager.is_ship_unlocked("nyx")
+				var coins_before := int((SaveManager.load_data().get("player", {}) as Dictionary).get("coins", 0))
+				for i in 5:
+					AdsManager.request_rewarded("unlock", {"item_type": "ship", "item_id": "vulcan", "ads_needed": 5})
+				var data := SaveManager.load_data()
+				var unlocked_ships: Array = (data.get("player", {}) as Dictionary).get("unlocked_ships", [])
+				var coins_after := int((data.get("player", {}) as Dictionary).get("coins", 0))
+				if conv_ok and partial_ok and "vulcan" in unlocked_ships and coins_after == coins_before:
+					print("[SmokeTest] PASS unlocks via ads: 5000 coins = 5 ads, 1 ad is progress only, 5 ads unlocked VULCAN, 0 coins spent")
+				else:
+					print("[SmokeTest] FAIL unlocks via ads (conv %s, partial %s, vulcan %s, coins %d vs %d)" % [str(conv_ok), str(partial_ok), str("vulcan" in unlocked_ships), coins_after, coins_before])
+				_smoke_step = 161
+		161:
+			if _smoke_timer >= 129.2:
+				# Extra life: lose level 3, watch the ad, and the
+				# level restarts FROM ITS BEGINNING with +1 life.
+				start_game(3)
+				GameManager.lives = 0
+				_on_player_died()
+				var over_ok := GameManager.state == GameManager.State.GAME_OVER and ui_manager.overlay_visible("game_over")
+				if over_ok:
+					AdsManager.request_rewarded("extra_life", {"wave": 3})
+				if over_ok and GameManager.state == GameManager.State.PLAYING and GameManager.wave == 3 and GameManager.lives == GameManager.STARTING_LIVES + 1 and GameManager.score == 0:
+					print("[SmokeTest] PASS extra-life ad: level 3 lost -> restarted at level 3 from the beginning with 6 lives, score 0")
+				else:
+					print("[SmokeTest] FAIL extra-life retry (over %s, state %s, wave %d, lives %d, score %d)" % [str(over_ok), str(GameManager.state), GameManager.wave, GameManager.lives, GameManager.score])
+				_smoke_step = 162
+		162:
+			if _smoke_timer >= 129.6:
+				# Offline: no WATCH AD buttons, no ads available,
+				# and the game stays playable (state still PLAYING
+				# from the step 161 retry).
+				AdsManager.set_online_for_test(false)
+				ui_manager.show_game_over(50, 200, 10, 2, 3)
+				var go3 := ui_manager.get_screen("game_over") as GameOverScreen
+				var hidden := _smoke_find_button(go3, "WATCH AD") == null and not AdsManager.can_show_rewarded() and not AdsManager.can_show_interstitial()
+				if hidden and GameManager.state == GameManager.State.PLAYING:
+					print("[SmokeTest] PASS offline hiding: no WATCH AD buttons, no ads available, game still playable")
+				else:
+					print("[SmokeTest] FAIL offline hiding (hidden %s, state %s)" % [str(hidden), str(GameManager.state)])
+				# Leave the suite clean: ads off, no test residue.
+				AdsManager.disable_test_mode()
+				AdsManager.reset_test_state()
+				_smoke_step = 163
+		163:
+			if _smoke_timer >= 130.0:
 				AudioManager.shutdown_audio()
 				print("[SmokeTest] DONE — quitting")
 				get_tree().quit()

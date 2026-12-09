@@ -21,6 +21,15 @@ enum Size { SMALL, MEDIUM, LARGE }
 const SCORE_SMALL: int = 25
 const SCORE_MEDIUM: int = 50
 const SCORE_LARGE: int = 100
+## Enemy Database (2026-12-09, Job 2) reads these — the setup()
+## values below use the same constants, so the database and the
+## game can never disagree about asteroid stats.
+const HP_SMALL: int = 1
+const HP_MEDIUM: int = 3
+const HP_LARGE: int = 5
+const SPEED_SMALL: float = 95.0
+const SPEED_MEDIUM: float = 55.0
+const SPEED_LARGE: float = 35.0
 
 const ROCK_TEXTURES: Dictionary = {
 	Size.SMALL: preload("res://assets/asteroids/asteroid_small.png"),
@@ -55,23 +64,23 @@ func setup(size: int, h_drift: float = NAN) -> void:
 	rock_sprite.texture = ROCK_TEXTURES.get(size, ROCK_TEXTURES[Size.MEDIUM]) as Texture2D
 	match size:
 		Size.SMALL:
-			hp = 1
+			hp = HP_SMALL
 			score_value = SCORE_SMALL
-			_drift_speed = 95.0
+			_drift_speed = SPEED_SMALL
 			_spin_speed = randf_range(0.6, 0.9) * (1.0 if randf() > 0.5 else -1.0)
 			visual.scale = Vector2(0.6, 0.6)
 			_set_collision_radius(18.0)
 		Size.LARGE:
-			hp = 5
+			hp = HP_LARGE
 			score_value = SCORE_LARGE
-			_drift_speed = 35.0
+			_drift_speed = SPEED_LARGE
 			_spin_speed = randf_range(0.2, 0.35) * (1.0 if randf() > 0.5 else -1.0)
 			visual.scale = Vector2(1.6, 1.6)
 			_set_collision_radius(48.0)
 		_:
-			hp = 3
+			hp = HP_MEDIUM
 			score_value = SCORE_MEDIUM
-			_drift_speed = 55.0
+			_drift_speed = SPEED_MEDIUM
 			_spin_speed = randf_range(0.35, 0.6) * (1.0 if randf() > 0.5 else -1.0)
 			visual.scale = Vector2.ONE
 			_set_collision_radius(30.0)

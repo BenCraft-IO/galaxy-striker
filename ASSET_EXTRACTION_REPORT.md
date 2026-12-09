@@ -191,3 +191,47 @@ No existing working assets or gameplay systems were deleted. The extracted PNGs 
 additive under `res://assets/`; the existing polygon-drawn ships/bullets remain as
 fallbacks in their scenes. Nothing was replaced without keeping the original scene
 structure — sprite integration swaps the visual child node only.
+
+---
+
+# Addendum — UI icons (2026-12-09)
+
+**Sources:** the same two atlases, re-shared by Ben (md5-verified identical to the
+2026-12-08 sheets: `967_15_n8k2.png` fc8a1019…, `968_16_883x.png` 02fa3904…).
+**Output:** `res://assets/ui/icons/` — 16 transparent PNGs (~76 KB total).
+**Method:** same as the overhaul — hand-verified grid boxes, bright-pixel
+connected-component check, luminance key (alpha ramps 12→55, 0.6 px feather),
+trimmed to content, visually verified on a dark contact sheet.
+
+| Asset | Size | Source | Notes |
+|---|---|---|---|
+| `icon_play.png` | 47×46 | atlas 1 (880,352,927,398) | Framed ▶. |
+| `icon_pause.png` | 43×46 | atlas 1 (936,352,979,398) | Framed ❚❚. |
+| `icon_settings.png` | 41×46 | atlas 1 (987,352,1028,398) | Framed ⚙. |
+| `icon_close.png` | 47×46 | atlas 1 (1035,352,1082,398) | Framed ✕. |
+| `icon_home.png` | 47×44 | atlas 1 (880,407,927,451) | Framed ⌂. |
+| `icon_trophy.png` | 43×44 | atlas 1 (936,407,979,451) | Framed 🏆. |
+| `icon_star.png` | 41×44 | atlas 1 (987,407,1028,451) | Framed ★. |
+| `icon_info.png` | 47×44 | atlas 1 (1035,407,1082,451) | Framed ⓘ. |
+| `icon_arrow_left.png` | 47×44 | atlas 1 (880,460,927,504) | Framed ←. Fixed Back button + guide PREVIOUS. |
+| `icon_arrow_right.png` | 43×44 | atlas 1 (936,460,979,504) | Framed →. Guide NEXT. |
+| `icon_music.png` | 45×44 | atlas 2 (363,756,408,800) | Round ♪. |
+| `icon_sound.png` | 42×44 | atlas 2 (419,756,461,800) | Round 🔊. |
+| `icon_crown.png` | 45×36 | atlas 2 (363,806,408,842) | Round 👑 (elite/boss marker). |
+| `icon_help.png` | 42×36 | atlas 2 (419,806,461,842) | Round ?. |
+| `icon_heart.png` | 28×26 | atlas 2 (484,760,512,786) | Red heart (HUD life / HP row). |
+| `icon_shield.png` | 27×29 | atlas 2 (603,756,630,785) | Blue shield (defense row). |
+
+**What was NOT extracted (deliberate, second time):** the button pills with
+baked-in text (PLAY / CONTINUE / SHOP / UPGRADES / ACHIEVEMENTS / CREDITS /
+EXIT) — the text is baked into the pill pixels, one pill reads "GO!GNE"
+(garbled AI text), and using them would break Bangla localisation. The
+game keeps its Godot buttons with real text; the extracted arrow/icon
+sprites are the atlas UI that is actually used. Font/number glyph sheets
+were not extracted either — Godot font rendering is used instead.
+Social icons (GitHub / X / Telegram) are NOT in these sheets; Credits
+uses labeled text buttons, never fake brand logos.
+**Usage:** fixed Back button (arrow_left) and Pilot Guide PREVIOUS/NEXT
+(arrows) across the menu system; hearts/shields in Enemy Database cards
+and guide illustrations; trophy/star/info/crown as section accents.
+See PROGRESS.md "Global scrolling & back button + pilot guide (2026-12-09)".

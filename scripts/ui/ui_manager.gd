@@ -25,9 +25,12 @@ const GAME_OVER_SCENE: PackedScene = preload("res://scenes/ui/game_over.tscn")
 const SETTINGS_SCENE: PackedScene = preload("res://scenes/ui/settings.tscn")
 const ACHIEVEMENTS_SCENE: PackedScene = preload("res://scenes/ui/achievements.tscn")
 const CREDITS_SCENE: PackedScene = preload("res://scenes/ui/credits.tscn")
+const PILOT_GUIDE_SCENE: PackedScene = preload("res://scenes/ui/pilot_guide.tscn")
+const ENEMY_DATABASE_SCENE: PackedScene = preload("res://scenes/ui/enemy_database.tscn")
+const POWERUP_DATABASE_SCENE: PackedScene = preload("res://scenes/ui/powerup_database.tscn")
 const HUD_SCENE: PackedScene = preload("res://scenes/ui/hud.tscn")
 
-const STACK_SCREENS: Array[String] = ["main_menu", "ship_select", "hangar", "level_select", "settings", "achievements", "credits"]
+const STACK_SCREENS: Array[String] = ["main_menu", "ship_select", "hangar", "level_select", "settings", "achievements", "credits", "pilot_guide", "enemy_database", "powerup_database"]
 const OVERLAY_SCREENS: Array[String] = ["pause", "victory", "game_over"]
 
 var main: Node = null
@@ -43,6 +46,10 @@ var _quit_confirm: Control = null
 var _quit_yes_button: Button = null
 var _quit_no_button: Button = null
 var _quit_title_label: Label = null
+## First-launch Pilot Guide suppression for the smoke/screenshot test
+## modes (Main sets this at boot); the guide steps test the path
+## explicitly through maybe_show_first_launch_guide().
+var suppress_first_launch_guide: bool = false
 
 
 func _ready() -> void:
@@ -73,6 +80,9 @@ func _ready() -> void:
 	_add_screen("settings", SETTINGS_SCENE)
 	_add_screen("achievements", ACHIEVEMENTS_SCENE)
 	_add_screen("credits", CREDITS_SCENE)
+	_add_screen("pilot_guide", PILOT_GUIDE_SCENE)
+	_add_screen("enemy_database", ENEMY_DATABASE_SCENE)
+	_add_screen("powerup_database", POWERUP_DATABASE_SCENE)
 	(_screens["splash"] as SplashScreen).splash_finished.connect(_on_splash_finished)
 	_build_quit_confirm()
 	show_splash()
@@ -93,6 +103,11 @@ func attach_main(game_main: Node) -> void:
 
 func get_screen(screen_name: String) -> MenuScreen:
 	return _screens.get(screen_name, null) as MenuScreen
+
+
+## Current screen key ("main_menu", "ship_select", ...), "" if none.
+func get_current_screen() -> String:
+	return _current
 
 
 func overlay_visible(screen_name: String) -> bool:
@@ -158,6 +173,19 @@ func set_setting(key: String, value: Variant) -> void:
 ## Phase 6 name, kept as an alias so older callers keep working.
 func set_setting_in_memory(key: String, value: Variant) -> void:
 	set_setting(key, value)
+
+
+## Player-section persistence (pilot_guide_seen) — mirrors
+## set_setting(): writes the in-memory save back to disk.
+func set_player_value(key: String, value: Variant) -> void:
+	(_save_data.get("player", {}) as Dictionary)[key] = value
+	persist_save()
+
+
+## MenuScreen's touch-drag handler asks this so a drag on the quit
+## confirm dialog never scrolls the menu behind it.
+func is_quit_confirm_visible() -> bool:
+	return _quit_confirm != null and _quit_confirm.visible
 
 
 ## Write the in-memory save back to disk. Returns false on failure.
@@ -327,6 +355,25 @@ func _hide_all_screens() -> void:
 func _on_splash_finished() -> void:
 	if _current == "splash":
 		show_main_menu()
+		maybe_show_first_launch_guide()
+
+
+## First-launch Pilot Guide (2026-12-09, Job 2): shown once, right
+## after the splash, until the player finishes it (SKIP or START
+## GAME — both persist pilot_guide_seen). Leaving via the Back button
+## does NOT mark it seen, so it shows again next launch. Suppressed
+## in the smoke/screenshot test modes (Main sets the flag) so those
+## runs stay deterministic; the guide smoke steps test this path
+## explicitly through maybe_show_first_launch_guide().
+func maybe_show_first_launch_guide() -> void:
+	if suppress_first_launch_guide:
+		return
+	if _current != "main_menu":
+		return
+	var player: Dictionary = _save_data.get("player", {})
+	if bool(player.get("pilot_guide_seen", false)):
+		return
+	show_screen("pilot_guide")
 
 
 func _build_quit_confirm() -> void:

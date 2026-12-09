@@ -33,6 +33,46 @@ const ENEMY_INTERVAL_MIN: float = 0.55
 const ENEMY_INTERVAL_FALLOFF: float = 0.012
 const ASTEROID_INTERVAL: float = 2.6
 const MAX_ACTIVE_ENEMIES: int = 14
+## Wave scaling (2026-12-09, Job 2): the Enemy Database reads these,
+## so its scaling note and the spawner can never disagree. HP grows
+## +10% per wave past 1 (times the difficulty multiplier); speed
+## grows +5% per wave past 1, capped at +50%.
+const WAVE_HP_SCALE_PER_WAVE: float = 0.10
+const WAVE_SPEED_SCALE_PER_WAVE: float = 0.05
+const WAVE_SPEED_SCALE_CAP: float = 10.0
+## Enemy Fleet (2026-12-09): wave-weighted picks (ENEMY_PLAN.md
+## §10d). Each entry is [type, weight]; the pick rolls the table for
+## the current wave band. Carrier is gated separately (wave 8+, max 1
+## active) — its weight is 0 when the gate is closed.
+const PICK_TABLE_W1: Array = [["drone", 100.0]]
+const PICK_TABLE_W2: Array = [["drone", 50.0], ["weaver", 30.0], ["raider", 20.0]]
+const PICK_TABLE_W3: Array = [["drone", 35.0], ["weaver", 30.0], ["raider", 20.0], ["viper", 15.0]]
+const PICK_TABLE_W5: Array = [["drone", 10.0], ["weaver", 25.0], ["raider", 20.0], ["viper", 10.0], ["gunner", 20.0], ["interceptor", 10.0], ["bomber", 5.0]]
+const PICK_TABLE_W6: Array = [["drone", 10.0], ["weaver", 20.0], ["raider", 15.0], ["viper", 10.0], ["gunner", 20.0], ["interceptor", 10.0], ["bomber", 10.0], ["marauder", 5.0]]
+const PICK_TABLE_W8: Array = [["drone", 5.0], ["weaver", 15.0], ["raider", 15.0], ["viper", 10.0], ["gunner", 20.0], ["interceptor", 10.0], ["bomber", 10.0], ["marauder", 10.0], ["carrier", 5.0]]
+const PICK_TABLE_W9: Array = [["drone", 5.0], ["weaver", 15.0], ["raider", 10.0], ["viper", 10.0], ["gunner", 20.0], ["interceptor", 10.0], ["bomber", 10.0], ["marauder", 10.0], ["phantom", 5.0], ["carrier", 5.0]]
+const PICK_TABLE_W11: Array = [["drone", 5.0], ["weaver", 10.0], ["raider", 10.0], ["viper", 10.0], ["gunner", 20.0], ["interceptor", 10.0], ["bomber", 10.0], ["marauder", 10.0], ["phantom", 10.0], ["carrier", 5.0]]
+const CARRIER_FIRST_WAVE: int = 8
+const CARRIER_MAX_ACTIVE: int = 1
+## Formations (2026-12-09): from wave 5, this fraction of spawn
+## ticks spawns a formation batch instead of a single enemy (only if
+## the remaining budget covers it). Every member counts against the
+## budget and MAX_ACTIVE_ENEMIES.
+const FORMATION_FIRST_WAVE: int = 5
+const FORMATION_CHANCE: float = 0.25
+## Formation layouts: relative offsets (px) from the formation
+## centre, spawned at the top inside the visible rect. Member types
+## are filled in at spawn time (spawn_formation picks one type per
+## formation, or the fixed lists for mixed_advanced / drone_ring).
+const FORMATION_OFFSETS: Dictionary = {
+	"line": [Vector2(-90, 0), Vector2(0, 0), Vector2(90, 0)],
+	"v": [Vector2(0, 40), Vector2(-80, -20), Vector2(80, -20), Vector2(-160, -80), Vector2(160, -80)],
+	"diamond": [Vector2(0, -90), Vector2(-80, 0), Vector2(80, 0), Vector2(0, 90), Vector2(0, 0)],
+	"surround": [Vector2(0, -100), Vector2(95, -31), Vector2(59, 81), Vector2(-59, 81), Vector2(-95, -31), Vector2(0, 0)],
+	"twin-wing": [Vector2(-180, -40), Vector2(-120, 20), Vector2(-240, 20), Vector2(180, -40), Vector2(120, 20), Vector2(240, 20)],
+	"drone_ring": [Vector2(0, -90), Vector2(78, -45), Vector2(78, 45), Vector2(0, 90), Vector2(-78, 45), Vector2(-78, -45)],
+}
+const FORMATION_KINDS: Array = ["line", "v", "diamond", "surround", "twin-wing", "drone_ring", "mixed_advanced", "boss_escort"]
 
 var boss_active: bool = false
 
@@ -161,6 +201,98 @@ func debug_spawn_typed(type: String) -> EnemyBase:
 	return _spawn_enemy_of_type(type)
 
 
+## Smoke-test helper: how many carriers are currently active
+## (the cap is 1 — see CARRIER_MAX_ACTIVE).
+func active_carrier_count() -> int:
+	var n := 0
+	for enemy in _active_enemies:
+		if enemy is Carrier:
+			n += 1
+	return n
+
+
+## Enemy Fleet: spawn a formation batch at the top, inside the
+## visible rect. Every member counts against the wave budget and
+## MAX_ACTIVE_ENEMIES; if the budget or the cap runs out mid-batch,
+## the rest is skipped (a partial formation is still a formation).
+## Returns the enemies actually spawned. "mixed_advanced" and
+## "boss_escort" build their member lists here; the other kinds use
+## FORMATION_OFFSETS with one type (or drones for drone_ring).
+func spawn_formation(kind: String, type: String = "") -> Array[EnemyBase]:
+	var spawned: Array[EnemyBase] = []
+	if _spawn_parent == null:
+		return spawned
+	var members: Array = []
+	match kind:
+		"mixed_advanced":
+			members = [["gunner", Vector2(-120, -30)], ["marauder", Vector2(0, 30)], ["phantom", Vector2(120, -30)], ["gunner", Vector2(0, -70)]]
+		"boss_escort":
+			# Not spawned through the generic path: the escort count
+			# depends on the boss index, so Main calls
+			# spawn_boss_escort() at boss entry instead.
+			push_error("[Spawner] spawn_formation('boss_escort') is not used — call spawn_boss_escort() instead.")
+			return spawned
+		"drone_ring":
+			for offset in FORMATION_OFFSETS["drone_ring"]:
+				members.append(["drone", offset])
+		_:
+			if not FORMATION_OFFSETS.has(kind):
+				push_error("[Spawner] Unknown formation kind '%s'." % kind)
+				return spawned
+			var member_type := type if type != "" else _pick_enemy_type()
+			# A formation is never a carrier batch: at most one
+			# carrier is active, so a carrier pick degrades to a
+			# gunner formation instead of a half-empty one.
+			if member_type == "carrier":
+				member_type = "gunner"
+			for offset in FORMATION_OFFSETS[kind]:
+				members.append([member_type, offset])
+	var rect := ViewportUtil.visible_world_rect(_spawn_parent.get_viewport())
+	var cx := randf_range(rect.position.x + 260.0, rect.end.x - 260.0)
+	var cy := -60.0
+	for member in members:
+		if _spawned_this_wave >= _wave_budget:
+			break
+		if _active_enemies.size() >= MAX_ACTIVE_ENEMIES:
+			break
+		var member_type := str(member[0])
+		if member_type == "carrier" and not _carrier_gate_open():
+			continue
+		var enemy := _spawn_enemy_at(member_type, Vector2(clampf(cx + (member[1] as Vector2).x, rect.position.x + 40.0, rect.end.x - 40.0), cy + (member[1] as Vector2).y))
+		if enemy != null:
+			spawned.append(enemy)
+	return spawned
+
+
+## Enemy Fleet: spawn extra drones at a position WITHOUT spending wave
+## budget — boss summons, boss escorts and carrier launches. Still
+## respects MAX_ACTIVE_ENEMIES (the pool of live enemies never grows
+## past the cap). The drones are tracked in _active_enemies, so the
+## wave only clears once they are killed or escape.
+func spawn_drones_at(count: int, centre: Vector2) -> Array[EnemyBase]:
+	var spawned: Array[EnemyBase] = []
+	if _spawn_parent == null:
+		return spawned
+	var rect := ViewportUtil.visible_world_rect(_spawn_parent.get_viewport())
+	for i in count:
+		if _active_enemies.size() >= MAX_ACTIVE_ENEMIES:
+			break
+		var angle := TAU * float(i) / float(maxi(1, count))
+		var pos := centre + Vector2(cos(angle), sin(angle)) * 70.0
+		pos.x = clampf(pos.x, rect.position.x + 40.0, rect.end.x - 40.0)
+		pos.y = clampf(pos.y, rect.position.y + 30.0, rect.end.y - 200.0)
+		var enemy := _spawn_extra_enemy("drone", pos)
+		if enemy != null:
+			spawned.append(enemy)
+	return spawned
+
+
+## Boss escort: 2 + (boss_index % 3) drones around the boss entry
+## point, spawned once at boss entry (not continuously).
+func spawn_boss_escort(boss_index: int, centre: Vector2) -> Array[EnemyBase]:
+	return spawn_drones_at(2 + (boss_index % 3), centre)
+
+
 func _start_wave(new_wave: int) -> void:
 	_wave = new_wave
 	_wave_started = true
@@ -217,27 +349,43 @@ func _try_spawn_enemy() -> void:
 		return
 	if _active_enemies.size() >= MAX_ACTIVE_ENEMIES:
 		return
+	# Enemy Fleet: from wave 5, a quarter of spawn ticks launch a
+	# formation batch instead of a single enemy (only if the
+	# remaining budget covers at least 3 members).
+	if _wave >= FORMATION_FIRST_WAVE and randf() < FORMATION_CHANCE and _wave_budget - _spawned_this_wave >= 3:
+		# boss_escort is excluded here: it is spawned by Main at boss
+		# entry (spawn_boss_escort), never by the spawn tick.
+		var kinds := FORMATION_KINDS.duplicate()
+		kinds.erase("boss_escort")
+		spawn_formation(str(kinds[randi() % kinds.size()]))
+		return
 	_spawn_enemy_of_type(_pick_enemy_type())
 
 
 func _spawn_enemy_of_type(type: String) -> EnemyBase:
+	if type == "carrier" and not _carrier_gate_open():
+		type = "gunner"
+	var rect := ViewportUtil.visible_world_rect(_spawn_parent.get_viewport())
+	var pos := Vector2(randf_range(rect.position.x + 60.0, rect.end.x - 60.0), -60.0)
+	return _spawn_enemy_at(type, pos)
+
+
+## Shared spawn: instantiate, apply difficulty + wave scaling BEFORE
+## add_child (EnemyBase._ready copies max_hp into hp), place, track,
+## wire signals. Counts against the wave budget.
+func _spawn_enemy_at(type: String, pos: Vector2) -> EnemyBase:
 	var scene: PackedScene = _scenes.get(type, null)
 	if scene == null:
 		return null
 	var enemy := scene.instantiate() as EnemyBase
 	# Scaling is applied BEFORE add_child: EnemyBase._ready() copies
 	# max_hp into hp, so max_hp must already be final.
-	var hp_mult := GameManager.get_enemy_hp_multiplier() * (1.0 + 0.10 * float(_wave - 1))
-	var speed_mult := 1.0 + 0.05 * minf(float(_wave - 1), 10.0)
+	var hp_mult := GameManager.get_enemy_hp_multiplier() * (1.0 + WAVE_HP_SCALE_PER_WAVE * float(_wave - 1))
+	var speed_mult := 1.0 + WAVE_SPEED_SCALE_PER_WAVE * minf(float(_wave - 1), WAVE_SPEED_SCALE_CAP)
 	enemy.max_hp = maxi(1, int(round(enemy.max_hp * hp_mult)))
 	enemy.move_speed = enemy.move_speed * speed_mult
 	_spawn_parent.add_child(enemy)
-	# Bug fix 2026-12-08: spawn x inside the VISIBLE world rect
-	# (camera-centred), not [60, visible_size - 60] — on a 2:1 phone
-	# the old range put enemies up to 80 px past the right edge, where
-	# they drifted down invisibly and could never be shot.
-	var rect := ViewportUtil.visible_world_rect(_spawn_parent.get_viewport())
-	enemy.global_position = Vector2(randf_range(rect.position.x + 60.0, rect.end.x - 60.0), -60.0)
+	enemy.global_position = pos
 	_active_enemies.append(enemy)
 	_spawned_this_wave += 1
 	if _spawned_this_wave >= _wave_budget:
@@ -251,13 +399,67 @@ func _spawn_enemy_of_type(type: String) -> EnemyBase:
 	return enemy
 
 
+## Extra spawn (boss summons, escorts, carrier launches): same
+## scaling and wiring as _spawn_enemy_at, but does NOT spend wave
+## budget — these enemies are on top of the wave.
+func _spawn_extra_enemy(type: String, pos: Vector2) -> EnemyBase:
+	var scene: PackedScene = _scenes.get(type, null)
+	if scene == null:
+		return null
+	var enemy := scene.instantiate() as EnemyBase
+	var hp_mult := GameManager.get_enemy_hp_multiplier() * (1.0 + WAVE_HP_SCALE_PER_WAVE * float(_wave - 1))
+	var speed_mult := 1.0 + WAVE_SPEED_SCALE_PER_WAVE * minf(float(_wave - 1), WAVE_SPEED_SCALE_CAP)
+	enemy.max_hp = maxi(1, int(round(enemy.max_hp * hp_mult)))
+	enemy.move_speed = enemy.move_speed * speed_mult
+	_spawn_parent.add_child(enemy)
+	enemy.global_position = pos
+	_active_enemies.append(enemy)
+	enemy.destroyed.connect(_on_enemy_destroyed)
+	enemy.escaped.connect(_on_enemy_escaped)
+	enemy_spawned.emit(enemy)
+	return enemy
+
+
+## Carrier gate: wave 8+, at most CARRIER_MAX_ACTIVE alive.
+func _carrier_gate_open() -> bool:
+	return _wave >= CARRIER_FIRST_WAVE and active_carrier_count() < CARRIER_MAX_ACTIVE
+
+
 func _pick_enemy_type() -> String:
-	var roll := randf()
-	if _wave <= 1:
-		return "drone"
+	var table: Array = PICK_TABLE_W1
 	if _wave == 2:
-		return "weaver" if roll < 0.3 else "drone"
-	return "gunner" if roll < 0.2 else ("weaver" if roll < 0.5 else "drone")
+		table = PICK_TABLE_W2
+	elif _wave == 3:
+		table = PICK_TABLE_W3
+	elif _wave == 5:
+		table = PICK_TABLE_W5
+	elif _wave == 6:
+		table = PICK_TABLE_W6
+	elif _wave == 8:
+		table = PICK_TABLE_W8
+	elif _wave == 9:
+		table = PICK_TABLE_W9
+	elif _wave >= 11:
+		table = PICK_TABLE_W11
+	# Waves 4, 7, 10, ... are boss waves (no regular spawns); the
+	# table for them is never used, but fall back to W5's mix.
+	elif _wave >= 4:
+		table = PICK_TABLE_W5
+	var total := 0.0
+	for entry in table:
+		var weight := float(entry[1])
+		if str(entry[0]) == "carrier" and not _carrier_gate_open():
+			weight = 0.0
+		total += weight
+	var roll := randf() * total
+	for entry in table:
+		var weight := float(entry[1])
+		if str(entry[0]) == "carrier" and not _carrier_gate_open():
+			weight = 0.0
+		roll -= weight
+		if roll <= 0.0:
+			return str(entry[0])
+	return "drone"
 
 
 func _spawn_asteroid() -> void:

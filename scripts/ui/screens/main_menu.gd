@@ -3,7 +3,7 @@ extends MenuScreen
 ## Main menu — UI workstream redesign.
 ## Extracted GALAXY STRIKER logo (assets/ui/logo_galaxy_striker.png),
 ## a preview of the currently selected ship (extracted sprite), the
-## seven nav buttons and player stats as three no-wrap chips (BEST /
+## nine nav buttons and player stats as three no-wrap chips (BEST /
 ## COINS / LVL). The dim is light (dim_alpha 0.45) so the animated
 ## starfield behind the menu stays visible instead of a flat
 ## background. All button/title strings go through Localization
@@ -25,6 +25,10 @@ var _best_chip: PanelContainer
 var _coins_chip: PanelContainer
 var _level_chip: PanelContainer
 var _wide_layout: bool = false
+## Affiliate / house-ad slot (2026-12-09): how many promos were
+## rendered at the last layout build — show_screen() rebuilds when
+## the remote config arrives/changes after the menu first showed.
+var _promos_shown_count: int = -1
 
 
 func _init() -> void:
@@ -93,6 +97,7 @@ func _build_layout() -> void:
 		var chips := UIStyle.make_hbox(_content, 10)
 		chips.alignment = BoxContainer.ALIGNMENT_CENTER
 		_build_chips(chips)
+	_build_promos(_content)
 	_refresh_footer()
 
 
@@ -109,14 +114,17 @@ func _build_brand(parent: Control) -> void:
 	parent.add_child(_ship_name_label)
 
 
-## The seven nav buttons, filling their column / the content width.
+## The ten nav buttons, filling their column / the content width.
 func _build_buttons(parent: Control) -> void:
 	_add_button("play", "PLAY", 28, UIStyle.COLOR_MAGENTA, Vector2(320, 64), func() -> void: ui.request_play(1), parent)
+	_add_button("pilot_guide", "PILOT GUIDE", 22, UIStyle.COLOR_CYAN, Vector2(300, 58), func() -> void: ui.show_screen("pilot_guide"), parent)
 	_add_button("ships", "SHIPS", 22, UIStyle.COLOR_CYAN, Vector2(300, 58), func() -> void: ui.show_screen("ship_select"), parent)
 	_add_button("hangar", "HANGAR", 22, UIStyle.COLOR_CYAN, Vector2(300, 58), func() -> void: ui.show_screen("hangar"), parent)
 	_add_button("levels", "LEVELS", 22, UIStyle.COLOR_CYAN, Vector2(300, 58), func() -> void: ui.show_screen("level_select"), parent)
 	_add_button("settings", "SETTINGS", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("settings"), parent)
 	_add_button("achievements", "ACHIEVEMENTS", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("achievements"), parent)
+	_add_button("enemy_database", "ENEMY DATABASE", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("enemy_database"), parent)
+	_add_button("powerup_database", "POWER-UP DATABASE", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("powerup_database"), parent)
 	_add_button("credits", "CREDITS", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("credits"), parent)
 
 
@@ -130,6 +138,45 @@ func _build_chips(parent: Control) -> void:
 	parent.add_child(_level_chip)
 
 
+## Affiliate / house-ad slot (2026-12-09): Ben's OWN promo cards,
+## from AdsManager.get_promos() — shown only when the remote config
+## has affiliate_enabled=true AND a non-empty promos list. Nothing
+## renders when the slot is off (the default), so the menu is
+## unchanged for every player until Ben fills the config. A tap
+## opens the link with OS.shell_open (AdsManager.open_promo); no ad
+## network is involved and no player data leaves the device.
+func _build_promos(parent: Control) -> void:
+	var promos := AdsManager.get_promos()
+	_promos_shown_count = promos.size()
+	if promos.is_empty():
+		return
+	UIStyle.make_divider(parent)
+	parent.add_child(UIStyle.make_label("FROM BEN", 16, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER))
+	for promo in promos:
+		var p: Dictionary = promo
+		var card := UIStyle.make_panel()
+		parent.add_child(card)
+		var box := UIStyle.make_vbox(card, 6)
+		var image_path := str(p.get("image", ""))
+		if image_path.begins_with("res://") and ResourceLoader.exists(image_path):
+			var tex := load(image_path) as Texture2D
+			if tex != null:
+				var preview := TextureRect.new()
+				preview.texture = tex
+				preview.custom_minimum_size = Vector2(280, 120)
+				preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+				box.add_child(preview)
+		box.add_child(UIStyle.make_label(str(p.get("title", "")), 18, UIStyle.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER, true))
+		var open_button := UIStyle.make_button("OPEN", 18, UIStyle.COLOR_CYAN, Vector2(200, 48))
+		open_button.pressed.connect(_on_promo_pressed.bind(p))
+		box.add_child(open_button)
+
+
+func _on_promo_pressed(promo: Dictionary) -> void:
+	AdsManager.open_promo(promo)
+
+
 func _add_button(key: String, text: String, font_size: int, accent: Color, min_size: Vector2, on_pressed: Callable, parent: Control) -> void:
 	var button := UIStyle.make_button(text, font_size, accent, min_size)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -140,6 +187,11 @@ func _add_button(key: String, text: String, font_size: int, accent: Color, min_s
 
 func show_screen() -> void:
 	super.show_screen()
+	# The remote config can arrive after the menu first built (fetch
+	# completes at startup): rebuild only when the promo count
+	# changed, so cards appear/disappear without a restart.
+	if AdsManager.get_promos().size() != _promos_shown_count:
+		_rebuild_layout()
 	_refresh_footer()
 
 
@@ -162,7 +214,7 @@ func _refresh_footer() -> void:
 	if _ship_preview != null:
 		_ship_preview.texture = UIStyle.ship_texture(ship_id)
 	if _ship_name_label != null:
-		_ship_name_label.text = str(ship_def.get("name", "STRIKER MK-1"))
+		_ship_name_label.text = str(ship_def.get("name", "AURORA"))
 	if _best_chip != null:
 		UIStyle.set_chip_value(_best_chip, str(int(stats.get("high_score", 0))))
 	if _coins_chip != null:

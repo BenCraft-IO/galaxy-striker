@@ -23,7 +23,7 @@ func _build_content() -> void:
 	var logo := UIStyle.make_icon("res://assets/ui/logo_galaxy_striker.png", 118.0)
 	logo.custom_minimum_size = Vector2(380, 139)
 	_content.add_child(logo)
-	_content.add_child(UIStyle.make_ship_preview("striker_mk1", 120.0))
+	_content.add_child(UIStyle.make_ship_preview("aurora", 120.0))
 	_content.add_child(UIStyle.make_label(Localization.translate("subtitle", GameManager.language), 22, UIStyle.COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	_content.add_child(UIStyle.make_label("v%s" % GameManager.GAME_VERSION, 16, UIStyle.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	_tap_label = UIStyle.make_label(Localization.translate("tap_to_continue", GameManager.language), 18, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER)

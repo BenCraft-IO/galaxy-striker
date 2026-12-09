@@ -22,7 +22,7 @@ extends Node
 const XP_CURVE_FACTOR: int = 50
 const LEVEL_UP_COINS_PER_LEVEL: int = 50
 
-# Base ship values (Striker MK-1 is the reference: exactly the Phase 2
+# Base ship values (Aurora is the reference: exactly the Phase 2
 # numbers, so buying nothing changes nothing).
 # Device-feedback fix (2026-12-08): 420 px/s felt sluggish on Ben's
 # 2048 px wide phone (nearly 5 s to cross the screen) — 640 px/s
@@ -193,9 +193,53 @@ func select_ship(ship_id: String) -> bool:
 	return SaveManager.save_data(data)
 
 
+## Unlock a ship for FREE via rewarded ads (AdsManager, 2026-12-09):
+## the player watched ads_needed ads instead of paying coins. Same
+## validation as purchase_ship (unknown id, already owned) minus the
+## coin check — no coins are ever spent here. Returns the same
+## {"ok", "error", "coins"} shape as purchase_ship.
+func unlock_ship_free(ship_id: String) -> Dictionary:
+	var def := get_ship_def(ship_id)
+	if def.is_empty():
+		return {"ok": false, "error": "unknown_ship", "coins": 0}
+	var data := SaveManager.load_data()
+	var player: Dictionary = data.get("player", {})
+	var unlocked: Array = player.get("unlocked_ships", [])
+	if ship_id in unlocked:
+		return {"ok": false, "error": "already_owned", "coins": int(player.get("coins", 0))}
+	unlocked.append(ship_id)
+	player["unlocked_ships"] = unlocked
+	data["player"] = player
+	if not SaveManager.save_data(data):
+		return {"ok": false, "error": "save_failed", "coins": int(player.get("coins", 0))}
+	print("[ProgressionManager] Ship unlocked via ads: %s (0 coins)." % ship_id)
+	return {"ok": true, "error": "", "coins": int(player.get("coins", 0))}
+
+
+## Unlock a skin for FREE via rewarded ads (AdsManager, 2026-12-09).
+## Skins live in player.skins (["default"] today); no skin shop UI
+## exists yet, so this is the manager-level unlock the future shop
+## (and ad-unlock buttons there) will call. Same shape as above.
+func unlock_skin_free(skin_id: String) -> Dictionary:
+	if skin_id.strip_edges() == "":
+		return {"ok": false, "error": "unknown_skin", "coins": 0}
+	var data := SaveManager.load_data()
+	var player: Dictionary = data.get("player", {})
+	var skins: Array = player.get("skins", ["default"])
+	if skin_id in skins:
+		return {"ok": false, "error": "already_owned", "coins": int(player.get("coins", 0))}
+	skins.append(skin_id)
+	player["skins"] = skins
+	data["player"] = player
+	if not SaveManager.save_data(data):
+		return {"ok": false, "error": "save_failed", "coins": int(player.get("coins", 0))}
+	print("[ProgressionManager] Skin unlocked via ads: %s (0 coins)." % skin_id)
+	return {"ok": true, "error": "", "coins": int(player.get("coins", 0))}
+
+
 func get_selected_ship_id() -> String:
 	var data := SaveManager.load_data()
-	return str((data.get("player", {}) as Dictionary).get("selected_ship", "striker_mk1"))
+	return str((data.get("player", {}) as Dictionary).get("selected_ship", "aurora"))
 
 
 func get_selected_ship_def() -> Dictionary:
@@ -215,9 +259,13 @@ func get_weapon_damage() -> int:
 	return damage
 
 
-## Seconds between shots: -10% per fire_rate level (multiplicative).
+## Seconds between shots: -10% per fire_rate level (multiplicative),
+## times the selected ship's fire_rate stat (SHIPS_PLAN.md §3: stat 3
+## = 1.00x, 5 = 0.86x, 2 = 1.07x, 4 = 0.93x — same pattern as speed).
 func get_fire_interval() -> float:
-	return BASE_FIRE_INTERVAL * pow(0.9, float(get_upgrade_level("fire_rate")))
+	var ship := get_selected_ship_def()
+	var ship_mult := 1.0 - 0.07 * float(int(ship.get("fire_rate", 3)) - 3)
+	return BASE_FIRE_INTERVAL * pow(0.9, float(get_upgrade_level("fire_rate"))) * ship_mult
 
 
 ## Ship speed: selected-ship multiplier (speed stat 3 = 1.0x, each point
@@ -240,7 +288,10 @@ func get_bonus_lives() -> int:
 	return bonus
 
 
-## Shield charges at run start: one per shield_capacity level. Each
-## charge absorbs one hit (PlayerShip.take_hit).
+## Shield charges at run start: one per shield_capacity level, plus
+## the selected ship's bonus_shield_charges (SHIPS_PLAN.md §3: only
+## zenith's Ghost Field grants +1 — a free shield_capacity level for
+## a 16000-coin ship). Each charge absorbs one hit (PlayerShip.take_hit).
 func get_shield_charges() -> int:
-	return get_upgrade_level("shield_capacity")
+	var ship := get_selected_ship_def()
+	return get_upgrade_level("shield_capacity") + int(ship.get("bonus_shield_charges", 0))
