@@ -77,6 +77,7 @@ var _bg_next: Sprite2D = null
 var _bg_scale: float = 1.0
 var _bg_drift: float = 0.0
 var _bg_drift_dir: float = 1.0
+var _layout_rect := Rect2()
 var _theme_index: int = -1
 var _fade_t: float = 1.0
 var _decor: Array = []
@@ -151,6 +152,16 @@ func _layout_background() -> void:
 	# VISIBLE world rect (camera-centred) and scaled to cover it — the
 	# old window-pixel centre left a bare strip at the screen's left
 	# edge on wide phones.
+	# Bug fix 2026-12-09 (Ben's Wave-12 screenshot: galaxy as a
+	# centred rectangle with black bars left AND right on his 2:1
+	# phone): this runs in _ready, when the GameCamera is not current
+	# yet (Starfield sits BEFORE GameCamera in main.tscn, so _ready
+	# runs camera-less) and the visible rect can still be the 1280
+	# design size — so the first layout scales the bg for a narrower
+	# rect than the phone actually shows, and nothing re-ran it
+	# afterwards (no resize after boot). The layout is now
+	# self-healing: _process re-runs it whenever the visible rect
+	# changes, so the bg always covers the live rect.
 	var rect := ViewportUtil.visible_world_rect(get_viewport())
 	for bg in [_bg_current, _bg_next]:
 		if bg == null or bg.texture == null:
@@ -159,6 +170,7 @@ func _layout_background() -> void:
 		_bg_scale = maxf(rect.size.x / float(tex.get_width()), rect.size.y / float(tex.get_height()))
 		bg.scale = Vector2(_bg_scale, _bg_scale)
 		bg.position = Vector2(rect.get_center().x, rect.get_center().y + _bg_drift)
+	_layout_rect = rect
 
 
 func _theme_for_wave(wave: int) -> int:
@@ -174,6 +186,17 @@ func get_theme_texture() -> Texture2D:
 	if _bg_current == null:
 		return null
 	return _bg_current.texture
+
+
+## Smoke-test hook: the current background sprite's global rect, so
+## the suite can assert it covers the visible rect at any aspect.
+## (Sprite2D has no get_global_rect — Control only — so the rect is
+## built from the texture size x scale, centred on the sprite.)
+func get_bg_rect() -> Rect2:
+	if _bg_current == null or _bg_current.texture == null:
+		return Rect2()
+	var size := _bg_current.texture.get_size() * _bg_current.scale
+	return Rect2(_bg_current.global_position - size * 0.5, size)
 
 
 func _spawn_decor() -> void:
@@ -206,6 +229,13 @@ func _process(delta: float) -> void:
 	# window size in pixels — stars/nebulae/decor wrapped at the wrong
 	# line on non-16:9 screens).
 	var rect := ViewportUtil.visible_world_rect(get_viewport())
+	# Self-healing background layout (2026-12-09, Ben's black-bars
+	# screenshot): the _ready layout can be stale (camera not current
+	# yet, design-size rect), and size_changed never fires again on a
+	# phone after boot — so re-lay out whenever the live rect moves.
+	if rect != _layout_rect:
+		_layout_background()
+		rect = _layout_rect
 	for star in _stars:
 		var p: Vector2 = star["pos"]
 		p.y += scroll_speed * float(star["speed"]) * delta

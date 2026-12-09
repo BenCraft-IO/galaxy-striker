@@ -8,10 +8,15 @@ class_name Boss
 ## Void Lord, Ravager, Eclipse, Omega; after wave 22 the order cycles
 ## (wave 25 = Classic again, tougher).
 ##
-## HP = (def.base_hp + 20 x cycle) x difficulty multiplier, where
-## cycle = boss_index / 7. Enters from the top, hovers at y=260
-## (below the 132 px HUD top bar — the old y=150 hid the boss
-## behind the HUD, 2026-12-09 fix from Ben's screenshot).
+## HP = (def.base_hp + def.hp_per_cycle x cycle) x difficulty
+## multiplier, where cycle = boss_index / 7. Enters from the top,
+## hovers at y=260 (below the 132 px HUD top bar — the old y=150
+## hid the boss behind the HUD, 2026-12-09 fix from Ben's
+## screenshot). The base HPs are tuned so each boss takes ~150 s
+## of sustained fire at the expected player power for its wave
+## (Ben's 2-3 minute boss fights, 2026-12-09); hp_per_cycle keeps
+## repeat cycles near that TTK at the higher power the player has
+## by then. Per-boss values live in data/enemies.json.
 ## Phases are health-threshold triggered (def phases list, thresholds
 ## as fractions of max HP) with a visual transition (tint + banner /
 ## phase label + telegraph) and an attack change — never just a
@@ -44,7 +49,9 @@ const BURST_SPEED: float = 240.0
 const BURST_SPEED_PER_INDEX: float = 10.0
 const BASE_HP: int = 60
 const HP_PER_BOSS_INDEX: int = 20
-const HP_PER_CYCLE: int = 20
+## Fallback cycle increment (only used if a boss def has no
+## hp_per_cycle key — all 7 defs in data/enemies.json carry one).
+const HP_PER_CYCLE: int = 60000
 const PHASE2_HP_FRACTION: float = 0.5
 const SPREAD_INTERVAL: float = 2.2
 const SPREAD_COUNT: int = 5
@@ -121,13 +128,15 @@ func setup(boss_id: String, boss_index: int) -> void:
 		var ship_sprite := get_node_or_null("Visual/ShipSprite") as Sprite2D
 		if ship_sprite != null:
 			ship_sprite.texture = sprite
-	# HP = (base_hp + 20 x cycle) x difficulty multiplier. cycle =
-	# boss_index / 7: after the 7-boss order completes it repeats,
-	# 20 HP tougher per cycle (ENEMY_PLAN.md §10c notes the second
-	# cycle opens easier than the first cycle ended — per the plan's
-	# formula, flagged for Ben, not changed here).
+	# HP = (base_hp + hp_per_cycle x cycle) x difficulty
+	# multiplier. cycle = boss_index / 7: after the 7-boss order
+	# completes it repeats, tougher per cycle (per-boss
+	# hp_per_cycle in the def — the old shared +40/cycle could
+	# never keep repeat cycles near 150 s TTK, since the DPS a
+	# player has at wave 25 is ~30x what they have at wave 4).
 	var cycle := boss_index / 7
-	var hp := float(int(_def.get("base_hp", BASE_HP)) + HP_PER_CYCLE * cycle) * GameManager.get_enemy_hp_multiplier()
+	var hp_per_cycle := int(_def.get("hp_per_cycle", HP_PER_CYCLE))
+	var hp := float(int(_def.get("base_hp", BASE_HP)) + hp_per_cycle * cycle) * GameManager.get_enemy_hp_multiplier()
 	max_hp = maxi(10, int(round(hp)))
 	score_value = int(_def.get("score", 1000))
 	_burst_count = int(_def.get("burst_count", BURST_COUNT))

@@ -249,6 +249,12 @@ func get_top_bar_rect() -> Rect2:
 	return _top_bar.get_global_rect()
 
 
+## WAVE label centring (2026-12-09): smoke accessor — the label's
+## global rect, so the test can compare its centre to viewport/2.
+func get_wave_label_rect() -> Rect2:
+	return _wave_label.get_global_rect()
+
+
 ## Phase 8 diagnostic: why is the top bar the height it is?
 func debug_top_bar() -> String:
 	var parts: Array[String] = []
@@ -510,6 +516,13 @@ func _build_top_bar() -> void:
 	_gun_label = UIStyle.make_label("GUN  1/4", 16, UIStyle.COLOR_CYAN)
 	_gun_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	left.add_child(_gun_label)
+	# WAVE label (2026-12-09, Ben's final word): on the LEFT,
+	# directly under the GUN label, left-aligned like the other
+	# left-column labels — same font (26, violet). NOT centred:
+	# the earlier true-centre pinning was wrong and is removed.
+	_wave_label = UIStyle.make_label("WAVE  1", 26, UIStyle.COLOR_VIOLET, HORIZONTAL_ALIGNMENT_LEFT)
+	_wave_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	left.add_child(_wave_label)
 	_lives_display = LivesDisplay.new()
 	_lives_display.custom_minimum_size = Vector2(152, 24)
 	_lives_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -545,16 +558,13 @@ func _build_top_bar() -> void:
 	_boss_phase_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_boss_box.add_child(_boss_phase_label)
 
-	var center := VBoxContainer.new()
-	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	center.add_theme_constant_override("separation", 4)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_child(center)
-	_wave_label = UIStyle.make_label("WAVE  1", 26, UIStyle.COLOR_VIOLET, HORIZONTAL_ALIGNMENT_CENTER)
-	_wave_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	center.add_child(_wave_label)
-	# Boss bar lives in the LEFT column now (compact, left side) —
-	# the centre column is just the wave label.
+	# Spacer keeps the pause button at the right edge: the left
+	# column does not expand, so without it the button would sit
+	# right next to the column.
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(spacer)
 
 	_pause_button = UIStyle.make_button("II", 22, UIStyle.COLOR_VIOLET, Vector2(64, 56))
 	# Phase 8: keep the button its designed 64x56, centred in the bar,

@@ -184,9 +184,13 @@ func set_setting_in_memory(key: String, value: Variant) -> void:
 
 ## Player-section persistence (pilot_guide_seen) — mirrors
 ## set_setting(): writes the in-memory save back to disk.
+## Double-show hardening (2026-12-09): the return value used to be
+## ignored, so a failed write silently left the flag false and the
+## guide showed again next launch. A failure is now loud.
 func set_player_value(key: String, value: Variant) -> void:
 	(_save_data.get("player", {}) as Dictionary)[key] = value
-	persist_save()
+	if not persist_save():
+		push_error("[UIManager] Failed to persist player value %s=%s." % [key, str(value)])
 
 
 ## MenuScreen's touch-drag handler asks this so a drag on the quit
@@ -388,14 +392,24 @@ func _on_splash_finished() -> void:
 ## in the smoke/screenshot test modes (Main sets the flag) so those
 ## runs stay deterministic; the guide smoke steps test this path
 ## explicitly through maybe_show_first_launch_guide().
+## Double-show hardening (2026-12-09, Ben: guide showed twice on
+## entry): _guide_shown_this_session is set the moment the guide is
+## shown and never cleared this session, so even if the trigger fires
+## twice (double splash finish, activity restart, repeated call) the
+## guide appears exactly once per session. The disk flag is the
+## cross-session guard; the session flag is the in-session one.
+var _guide_shown_this_session: bool = false
 func maybe_show_first_launch_guide() -> void:
 	if suppress_first_launch_guide:
 		return
 	if _current != "main_menu":
 		return
+	if _guide_shown_this_session:
+		return
 	var player: Dictionary = _save_data.get("player", {})
 	if bool(player.get("pilot_guide_seen", false)):
 		return
+	_guide_shown_this_session = true
 	show_screen("pilot_guide")
 
 

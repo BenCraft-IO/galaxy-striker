@@ -346,7 +346,7 @@ static func estimated_ttk(hp: int, damage: int, fire_interval: float) -> float:
 
 ## Wave scaling note, from the spawner's own constants.
 static func scaling_note() -> String:
-	return "Wave 1 / NORMAL values. Enemies get tougher every wave: HP +%d%% and speed +%d%% per wave past 1 (speed caps at +50%%), times the difficulty multiplier." % [
+	return "Wave 1 / NORMAL values. Enemies get tougher every wave: HP +%d%% per wave past 1, plus a compounding term that makes late-wave enemies much tougher (+1.2%% x (wave-1) squared), and speed +%d%% per wave past 1 (speed caps at +50%%), times the difficulty multiplier." % [
 		int(Spawner.WAVE_HP_SCALE_PER_WAVE * 100.0),
 		int(Spawner.WAVE_SPEED_SCALE_PER_WAVE * 100.0),
 	]

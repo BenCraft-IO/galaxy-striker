@@ -81,6 +81,10 @@ var _drag_mouse_active: bool = false
 var _drag_start_pos: Vector2 = Vector2.ZERO
 var _drag_scrolling: bool = false
 var _drag_horizontal: bool = false
+## True when the tracked drag began on an OptionButton. The button
+## opens its popup on press, so a scroll-drag that starts there must
+## hide the popup once it moves past the deadzone (see _update_drag).
+var _drag_started_on_option: bool = false
 var _drag_last_ms: int = 0
 var _drag_velocity: float = 0.0
 var _drag_accum_y: float = 0.0
@@ -296,6 +300,13 @@ func _handles_horizontal_swipe() -> bool:
 	return false
 
 
+## Hide any open OptionButton popup (a scroll-drag that started on
+## an OptionButton). Base: no OptionButtons, so nothing to hide.
+## SettingsScreen overrides it to hide all five of its popups.
+func _hide_option_popups() -> void:
+	pass
+
+
 ## Touch-drag scrolling (Job 1): _input runs BEFORE GUI dispatch, so
 ## every press/drag reaches this handler no matter which child is
 ## under the finger — that is the whole fix (see the class comment).
@@ -360,8 +371,16 @@ func _try_begin_drag(pos: Vector2) -> bool:
 	# track the gesture when they cannot scroll.
 	if bar.max_value - bar.page <= 0.0 and not _handles_horizontal_swipe():
 		return false
-	if _press_on_option_button(pos):
-		return false
+	# A press on an OptionButton no longer refuses the drag (the old
+	# behaviour, 2026-12-09). The button opens its popup on press,
+	# and once that popup is modal it grabs all input — so the drag
+	# never reached the scroll handler and the popup ate the gesture
+	# instead (Ben re-reported it on device). Now the drag IS tracked;
+	# _update_drag hides the popup the moment the finger moves past
+	# the 12 px deadzone, and the list scrolls. A clean tap (press +
+	# release, no drag) never passes the deadzone, so the popup stays
+	# open and picking a value still works.
+	_drag_started_on_option = _press_on_option_button(pos)
 	_drag_start_pos = pos
 	_drag_last_ms = Time.get_ticks_msec()
 	return true
@@ -372,6 +391,14 @@ func _update_drag(pos: Vector2, relative: Vector2) -> void:
 		var total := pos - _drag_start_pos
 		if total.length() <= SCROLL_DEADZONE:
 			return
+		# The finger has moved past the deadzone: this is a scroll
+		# (or swipe), not a tap. If it started on an OptionButton,
+		# that button's popup opened on press — hide it now, before
+		# scrolling, or the modal popup keeps eating the gesture
+		# and the list never moves (Ben's re-report, 2026-12-09).
+		if _drag_started_on_option:
+			_hide_option_popups()
+			_drag_started_on_option = false
 		if absf(total.y) > absf(total.x):
 			_drag_scrolling = true
 		else:
@@ -423,6 +450,7 @@ func _cancel_drag() -> void:
 	_drag_mouse_active = false
 	_drag_scrolling = false
 	_drag_horizontal = false
+	_drag_started_on_option = false
 	_drag_velocity = 0.0
 	_drag_accum_y = 0.0
 	_fling_active = false

@@ -60,6 +60,10 @@ func on_enemy_killed(run_kills: int) -> Array:
 	var newly: Array = []
 	if run_kills >= 1 and _unlock("first_blood"):
 		newly.append("first_blood")
+	if run_kills >= 25 and _unlock("rampage"):
+		newly.append("rampage")
+	if run_kills >= 100 and _unlock("exterminator"):
+		newly.append("exterminator")
 	return newly
 
 
@@ -70,6 +74,8 @@ func on_boss_defeated(run_boss_kills: int) -> Array:
 		newly.append("boss_slayer")
 	if run_boss_kills >= 3 and _unlock("legend"):
 		newly.append("legend")
+	if run_boss_kills >= 5 and _unlock("boss_hunter"):
+		newly.append("boss_hunter")
 	return newly
 
 
@@ -79,6 +85,8 @@ func on_wave_cleared(cleared_wave: int, hits_taken: bool) -> Array:
 	var newly: Array = []
 	if cleared_wave >= 3 and _unlock("wave3_survivor"):
 		newly.append("wave3_survivor")
+	if cleared_wave >= 5 and _unlock("wave5_survivor"):
+		newly.append("wave5_survivor")
 	if not hits_taken and _unlock("untouchable"):
 		newly.append("untouchable")
 	return newly
@@ -89,6 +97,8 @@ func on_wave_started(wave: int) -> Array:
 	var newly: Array = []
 	if wave >= 10 and _unlock("survivor"):
 		newly.append("survivor")
+	if wave >= 20 and _unlock("deep_space"):
+		newly.append("deep_space")
 	return newly
 
 
@@ -97,6 +107,10 @@ func on_score(score: int) -> Array:
 	var newly: Array = []
 	if score >= 5000 and _unlock("sharpshooter"):
 		newly.append("sharpshooter")
+	if score >= 25000 and _unlock("high_scorer"):
+		newly.append("high_scorer")
+	if score >= 100000 and _unlock("score_legend"):
+		newly.append("score_legend")
 	return newly
 
 
@@ -105,6 +119,8 @@ func on_coins(coins: int) -> Array:
 	var newly: Array = []
 	if coins >= 1000 and _unlock("millionaire"):
 		newly.append("millionaire")
+	if coins >= 5000 and _unlock("treasure_hunter"):
+		newly.append("treasure_hunter")
 	return newly
 
 
@@ -121,4 +137,8 @@ func on_games_played(total_games: int) -> Array:
 	var newly: Array = []
 	if total_games >= 10 and _unlock("veteran"):
 		newly.append("veteran")
+	if total_games >= 25 and _unlock("dedicated_pilot"):
+		newly.append("dedicated_pilot")
+	if total_games >= 50 and _unlock("ace_pilot"):
+		newly.append("ace_pilot")
 	return newly

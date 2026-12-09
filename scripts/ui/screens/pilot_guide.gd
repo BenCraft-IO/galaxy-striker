@@ -165,6 +165,12 @@ func _finish_and_play() -> void:
 func _mark_seen() -> void:
 	if ui != null:
 		ui.set_player_value("pilot_guide_seen", true)
+		# Double-show hardening (2026-12-09): verify the flag
+		# actually reached disk — if the write failed the guide
+		# would show again next launch. Retry once, loudly.
+		if not bool(SaveManager.load_data().get("player", {}).get("pilot_guide_seen", false)):
+			push_error("[PilotGuide] pilot_guide_seen did not persist; retrying once.")
+			ui.set_player_value("pilot_guide_seen", true)
 
 
 func _show_page(index: int) -> void:

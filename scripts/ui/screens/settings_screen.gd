@@ -52,11 +52,10 @@ var _graphics_header: Label
 var _controls_header: Label
 var _data_header: Label
 var _note_label: Label
-
-## Tap-only OptionButton state (Ben's call, 2026-12-09): a scroll-drag
-## that starts on an OptionButton must not change it.
-var _opt_press_pos: Vector2 = Vector2.ZERO
-var _opt_dragging: bool = false
+## Centered save-confirmation toast (Ben's call, 2026-12-09): the
+## bottom-note "Settings saved." was too subtle, so SAVE also shows
+## this unmissable toast for ~2 s. Created in _build_content.
+var _save_toast: Label = null
 
 
 func _init() -> void:
@@ -104,7 +103,6 @@ func _build_content() -> void:
 	_difficulty_button.custom_minimum_size = Vector2(320, 48)
 	_difficulty_button.add_theme_font_size_override("font_size", 20)
 	_difficulty_button.item_selected.connect(_on_difficulty_selected)
-	_make_option_tap_only(_difficulty_button)
 	_content.add_child(_difficulty_button)
 	_content.add_child(UIStyle.make_label("Easy: tougher ship, slower bullets. Hard: fewer lives, faster enemies.", 15, UIStyle.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER, true))
 
@@ -130,7 +128,6 @@ func _build_content() -> void:
 	_quality_button.custom_minimum_size = Vector2(320, 48)
 	_quality_button.add_theme_font_size_override("font_size", 20)
 	_quality_button.item_selected.connect(_on_quality_selected)
-	_make_option_tap_only(_quality_button)
 	_content.add_child(_quality_button)
 
 	_fps_label = UIStyle.make_label("FRAME RATE", 18, UIStyle.COLOR_VIOLET)
@@ -143,7 +140,6 @@ func _build_content() -> void:
 	_fps_button.custom_minimum_size = Vector2(320, 48)
 	_fps_button.add_theme_font_size_override("font_size", 20)
 	_fps_button.item_selected.connect(_on_fps_selected)
-	_make_option_tap_only(_fps_button)
 	_content.add_child(_fps_button)
 
 	_controls_header = UIStyle.make_section_header("CONTROLS")
@@ -158,7 +154,6 @@ func _build_content() -> void:
 	_handedness_button.custom_minimum_size = Vector2(320, 48)
 	_handedness_button.add_theme_font_size_override("font_size", 20)
 	_handedness_button.item_selected.connect(_on_handedness_selected)
-	_make_option_tap_only(_handedness_button)
 	_content.add_child(_handedness_button)
 
 	_sensitivity_header = UIStyle.make_label("CONTROL SENSITIVITY  •  1.00x", 18, UIStyle.COLOR_VIOLET)
@@ -180,7 +175,6 @@ func _build_content() -> void:
 	_language_button.custom_minimum_size = Vector2(320, 48)
 	_language_button.add_theme_font_size_override("font_size", 20)
 	_language_button.item_selected.connect(_on_language_selected)
-	_make_option_tap_only(_language_button)
 	_content.add_child(_language_button)
 
 	_data_header = UIStyle.make_section_header("DATA")
@@ -194,6 +188,20 @@ func _build_content() -> void:
 	_content.add_child(_reset_button)
 	_note_label = UIStyle.make_label("Note: settings auto-save as you change them. Tap SAVE (top right) to confirm.", 14, UIStyle.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER, true)
 	_content.add_child(_note_label)
+	# Centered save toast (Ben's call, 2026-12-09): a direct child of
+	# the screen so it overlays the scrolling list, hidden until SAVE.
+	_save_toast = UIStyle.make_label("✓ Settings saved.", 24, UIStyle.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var toast_bg := StyleBoxFlat.new()
+	toast_bg.bg_color = Color(0.05, 0.05, 0.12, 0.92)
+	toast_bg.set_corner_radius_all(10)
+	toast_bg.content_margin_left = 28.0
+	toast_bg.content_margin_right = 28.0
+	toast_bg.content_margin_top = 14.0
+	toast_bg.content_margin_bottom = 14.0
+	_save_toast.add_theme_stylebox_override("normal", toast_bg)
+	_save_toast.visible = false
+	_save_toast.set_anchors_preset(Control.PRESET_CENTER)
+	add_child(_save_toast)
 
 
 func _make_check(text: String, pressed: bool) -> CheckButton:
@@ -342,10 +350,12 @@ func reset_settings() -> void:
 
 ## Save-button tap (Ben's call, 2026-12-09): settings already auto-save
 ## on change, so SAVE is a confirmation — show it in the bottom note
-## for a moment, then restore the auto-save text.
+## AND as a centered toast (the note alone was too subtle), both for
+## a moment, then restore the auto-save text.
 func _on_save_pressed() -> void:
 	_note_label.text = "✓ Settings saved."
 	get_tree().create_timer(2.0).timeout.connect(_restore_note_text)
+	_show_save_toast()
 
 
 func _restore_note_text() -> void:
@@ -353,46 +363,32 @@ func _restore_note_text() -> void:
 		_note_label.text = Localization.translate("settings_note", GameManager.language)
 
 
-## Tap-only OptionButtons (Ben's call, 2026-12-09): on a phone, a
-## touch-drag that scrolls the settings list starts on an OptionButton
-## (graphics quality, frame rate, ...) and the drag opens its popup and
-## picks whatever item the finger lands on — quality/fps jump without a
-## deliberate tap. This makes an OptionButton ignore drags: if the
-## finger moves more than the scroll deadzone (12 px) after pressing,
-## the popup is hidden and nothing is selected. A clean tap (press +
-## release, no drag) still opens the popup normally, and the smoke test
-## (which calls the handlers directly) is unaffected.
-func _make_option_tap_only(button: OptionButton) -> void:
-	button.gui_input.connect(_on_option_gui_input.bind(button))
+## Centered save toast: visible for ~2 s, then hides. Built once in
+## _build_content; _show_save_toast just reveals it.
+func _show_save_toast() -> void:
+	if _save_toast == null:
+		return
+	_save_toast.visible = true
+	get_tree().create_timer(2.0).timeout.connect(_hide_save_toast)
 
 
-func _on_option_gui_input(event: InputEvent, button: OptionButton) -> void:
-	if event is InputEventScreenTouch:
-		if event.pressed:
-			_opt_press_pos = event.position
-			_opt_dragging = false
-		elif _opt_dragging:
-			_opt_dragging = false
-	elif event is InputEventScreenDrag:
-		if event.position.distance_to(_opt_press_pos) > 12.0:
-			_opt_dragging = true
-			_hide_option_popup(button)
-	elif event is InputEventMouseButton:
-		if event.pressed:
-			_opt_press_pos = event.position
-			_opt_dragging = false
-		elif _opt_dragging:
-			_opt_dragging = false
-	elif event is InputEventMouseMotion:
-		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and event.position.distance_to(_opt_press_pos) > 12.0:
-			_opt_dragging = true
-			_hide_option_popup(button)
+func _hide_save_toast() -> void:
+	if is_instance_valid(_save_toast):
+		_save_toast.visible = false
 
 
-func _hide_option_popup(button: OptionButton) -> void:
-	var popup := button.get_popup()
-	if popup != null and popup.visible:
-		popup.hide()
+## OptionButton popups (scroll-drag fix, Ben's re-report 2026-12-09):
+## MenuScreen._update_drag calls this the moment a drag that started
+## on an OptionButton moves past the 12 px deadzone. Hiding every
+## popup here releases the modal grab so the settings list scrolls.
+## A clean tap never passes the deadzone, so the popup stays open.
+func _hide_option_popups() -> void:
+	for button in [_difficulty_button, _quality_button, _fps_button, _handedness_button, _language_button]:
+		if button == null:
+			continue
+		var popup: PopupMenu = button.get_popup()
+		if popup != null and popup.visible:
+			popup.hide()
 
 func _on_quality_selected(index: int) -> void:
 	var quality := GameManager.GraphicsQuality.HIGH

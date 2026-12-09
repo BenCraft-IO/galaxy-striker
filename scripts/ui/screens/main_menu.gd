@@ -115,16 +115,19 @@ func _build_brand(parent: Control) -> void:
 
 
 ## The ten nav buttons, filling their column / the content width.
+## Order is Ben's dictation (2026-12-09 voice call): PLAY, SHIPS,
+## HANGAR, LEVELS, ACHIEVEMENTS, ENEMY DATABASE, PILOT GUIDE,
+## POWER-UP DATABASE, SETTINGS, CREDITS.
 func _build_buttons(parent: Control) -> void:
 	_add_button("play", "PLAY", 28, UIStyle.COLOR_MAGENTA, Vector2(320, 64), func() -> void: ui.request_play(1), parent)
-	_add_button("pilot_guide", "PILOT GUIDE", 22, UIStyle.COLOR_CYAN, Vector2(300, 58), func() -> void: ui.show_screen("pilot_guide"), parent)
 	_add_button("ships", "SHIPS", 22, UIStyle.COLOR_CYAN, Vector2(300, 58), func() -> void: ui.show_screen("ship_select"), parent)
 	_add_button("hangar", "HANGAR", 22, UIStyle.COLOR_CYAN, Vector2(300, 58), func() -> void: ui.show_screen("hangar"), parent)
 	_add_button("levels", "LEVELS", 22, UIStyle.COLOR_CYAN, Vector2(300, 58), func() -> void: ui.show_screen("level_select"), parent)
-	_add_button("settings", "SETTINGS", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("settings"), parent)
 	_add_button("achievements", "ACHIEVEMENTS", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("achievements"), parent)
 	_add_button("enemy_database", "ENEMY DATABASE", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("enemy_database"), parent)
+	_add_button("pilot_guide", "PILOT GUIDE", 22, UIStyle.COLOR_CYAN, Vector2(300, 58), func() -> void: ui.show_screen("pilot_guide"), parent)
 	_add_button("powerup_database", "POWER-UP DATABASE", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("powerup_database"), parent)
+	_add_button("settings", "SETTINGS", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("settings"), parent)
 	_add_button("credits", "CREDITS", 22, UIStyle.COLOR_VIOLET, Vector2(300, 58), func() -> void: ui.show_screen("credits"), parent)
 
 

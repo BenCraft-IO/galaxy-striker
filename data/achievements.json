@@ -1,1 +1,104 @@
-{"achievements":[{"description":"Destroy your first enemy ship.","id":"first_blood","name":"FIRST BLOOD"},{"description":"Clear wave 3.","id":"wave3_survivor","name":"WAVE 3 SURVIVOR"},{"description":"Defeat a capital ship.","id":"boss_slayer","name":"BOSS SLAYER"},{"description":"Score 5000 points in a single run.","id":"sharpshooter","name":"SHARPSHOOTER"},{"description":"Hold 1000 coins at once.","id":"millionaire","name":"COIN HOARDER"},{"description":"Clear a wave without taking a hit.","id":"untouchable","name":"UNTOUCHABLE"},{"description":"Clear 50 enemy bullets with nova bombs.","id":"bomb_squad","name":"BOMB SQUAD"},{"description":"Play 10 games.","id":"veteran","name":"VETERAN"},{"description":"Reach wave 10.","id":"survivor","name":"SURVIVOR"},{"description":"Defeat 3 bosses in a single run.","id":"legend","name":"LEGEND"}]}
+{
+ "achievements": [
+  {
+   "description": "Destroy your first enemy ship.",
+   "id": "first_blood",
+   "name": "FIRST BLOOD"
+  },
+  {
+   "description": "Clear wave 3.",
+   "id": "wave3_survivor",
+   "name": "WAVE 3 SURVIVOR"
+  },
+  {
+   "description": "Defeat a capital ship.",
+   "id": "boss_slayer",
+   "name": "BOSS SLAYER"
+  },
+  {
+   "description": "Score 5000 points in a single run.",
+   "id": "sharpshooter",
+   "name": "SHARPSHOOTER"
+  },
+  {
+   "description": "Hold 1000 coins at once.",
+   "id": "millionaire",
+   "name": "COIN HOARDER"
+  },
+  {
+   "description": "Clear a wave without taking a hit.",
+   "id": "untouchable",
+   "name": "UNTOUCHABLE"
+  },
+  {
+   "description": "Clear 50 enemy bullets with nova bombs.",
+   "id": "bomb_squad",
+   "name": "BOMB SQUAD"
+  },
+  {
+   "description": "Play 10 games.",
+   "id": "veteran",
+   "name": "VETERAN"
+  },
+  {
+   "description": "Reach wave 10.",
+   "id": "survivor",
+   "name": "SURVIVOR"
+  },
+  {
+   "description": "Defeat 3 bosses in a single run.",
+   "id": "legend",
+   "name": "LEGEND"
+  },
+  {
+   "id": "rampage",
+   "name": "RAMPAGE",
+   "description": "Destroy 25 enemies in a single run."
+  },
+  {
+   "id": "exterminator",
+   "name": "EXTERMINATOR",
+   "description": "Destroy 100 enemies in a single run."
+  },
+  {
+   "id": "wave5_survivor",
+   "name": "WAVE 5 SURVIVOR",
+   "description": "Clear wave 5."
+  },
+  {
+   "id": "deep_space",
+   "name": "DEEP SPACE",
+   "description": "Reach wave 20."
+  },
+  {
+   "id": "high_scorer",
+   "name": "HIGH SCORER",
+   "description": "Score 25,000 points in a single run."
+  },
+  {
+   "id": "score_legend",
+   "name": "SCORE LEGEND",
+   "description": "Score 100,000 points in a single run."
+  },
+  {
+   "id": "treasure_hunter",
+   "name": "TREASURE HUNTER",
+   "description": "Hold 5,000 coins at once."
+  },
+  {
+   "id": "boss_hunter",
+   "name": "BOSS HUNTER",
+   "description": "Defeat 5 bosses in a single run."
+  },
+  {
+   "id": "dedicated_pilot",
+   "name": "DEDICATED PILOT",
+   "description": "Play 25 games."
+  },
+  {
+   "id": "ace_pilot",
+   "name": "ACE PILOT",
+   "description": "Play 50 games."
+  }
+ ]
+}

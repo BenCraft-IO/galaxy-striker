@@ -1662,6 +1662,61 @@ func _smoke_check_scroll(key: String) -> bool:
 	return false
 
 
+## OptionButton scroll-drag (Ben's re-report, 2026-12-09): the old
+## gui_input guard never fired — the popup is modal and grabs the
+## drag. The fix lives in _input (MenuScreen._update_drag hides the
+## popup past the 12 px deadzone). Simulate it: open the quality
+## popup, press on the button, drag 40 px down, and assert the popup
+## is gone and the value did not change. Then a clean tap (open, no
+## drag) must still show the popup. Caller must scroll the button
+## into view first — a real finger can only press a visible button.
+func _smoke_test_option_drag(settings_screen: SettingsScreen) -> void:
+	var q_btn := settings_screen._quality_button
+	var q_before := q_btn.selected
+	q_btn.show_popup()
+	var q_popup := q_btn.get_popup()
+	var q_center := q_btn.get_global_rect().get_center()
+	_smoke_touch_press(settings_screen, q_center)
+	_smoke_finger_drag(settings_screen, q_center, q_center + Vector2(0, 40), 4)
+	if q_popup == null or not q_popup.visible:
+		print("[SmokeTest] PASS scroll-drag past 12px hides the option popup (quality value unchanged %d)" % q_before)
+	else:
+		print("[SmokeTest] FAIL scroll-drag left the option popup open")
+	if q_btn.selected != q_before:
+		print("[SmokeTest] FAIL scroll-drag changed the quality value (%d -> %d)" % [q_before, q_btn.selected])
+	else:
+		print("[SmokeTest] PASS scroll-drag did not change the quality value")
+	q_btn.show_popup()
+	if q_btn.get_popup() != null and q_btn.get_popup().visible:
+		print("[SmokeTest] PASS clean tap still opens the option popup")
+		q_btn.get_popup().hide()
+	else:
+		print("[SmokeTest] FAIL clean tap did not open the option popup")
+	# Leave the list as it was found: the step-103 settings-scroll
+	# test sets scroll_vertical = 0 and reads the slider's global
+	# rect in the same frame, so a leftover scroll here leaves it a
+	# stale (scrolled) rect and its drag starts outside the scroll.
+	settings_screen._scroll.scroll_vertical = 0
+
+
+## Background cover (Ben's Wave-12 screenshot, 2026-12-09): the theme
+## background must COVER the visible rect at any aspect ratio — crop
+## overflow, never black bars. The bg sprite's global rect must
+## enclose the visible world rect on all four sides (2 px tolerance
+## for float rounding).
+func _smoke_check_bg_cover(label: String) -> void:
+	var starfield := $Starfield as Node2D
+	if starfield == null or not starfield.has_method("get_bg_rect"):
+		print("[SmokeTest] FAIL bg cover %s: starfield missing" % label)
+		return
+	var vis := ViewportUtil.visible_world_rect(get_viewport())
+	var bg_rect: Rect2 = starfield.get_bg_rect()
+	if bg_rect.grow(2.0).encloses(vis):
+		print("[SmokeTest] PASS bg covers viewport %s (visible %s, bg %s)" % [label, vis, bg_rect])
+	else:
+		print("[SmokeTest] FAIL bg does not cover viewport %s (visible %s, bg %s)" % [label, vis, bg_rect])
+
+
 ## Screenshot mode: walks the screens and saves a PNG of each.
 ## Each step waits ~0.8 s so the screen has rendered, then saves the
 ## viewport texture (the last rendered frame — no await needed).
@@ -2247,8 +2302,8 @@ func _run_smoke_test(delta: float) -> void:
 					player.debug_set_invulnerable(10.0)
 				debug_spawn_boss()
 				if _boss != null and is_instance_valid(_boss):
-					if _boss.hp == 60 and _boss.phase == 1:
-						print("[SmokeTest] PASS boss spawned (hp 60, phase 1)")
+					if _boss.hp == _boss.max_hp and _boss.phase == 1:
+						print("[SmokeTest] PASS boss spawned (hp %d, phase 1)" % _boss.hp)
 					else:
 						print("[SmokeTest] FAIL boss spawn state (hp %d, phase %d)" % [_boss.hp, _boss.phase])
 				else:
@@ -2257,17 +2312,19 @@ func _run_smoke_test(delta: float) -> void:
 		21:
 			if _smoke_timer >= 17.4:
 				if _boss != null and is_instance_valid(_boss):
-					# 30 hits of 1 damage: 60 -> 30 (exactly 50%).
-					for i in 30:
+					# Half the live max HP in 1-damage hits (classic
+					# is 120 HP after the 2026-12-09 rebalance, was
+					# 60) to sit exactly at the 50% phase threshold.
+					for i in int(_boss.max_hp / 2):
 						if is_instance_valid(_boss):
 							_boss.take_hit(1, _boss.global_position)
 					if _boss != null and is_instance_valid(_boss):
-						# hp <= 30, not == 30: auto-fire bullets already
+						# hp <= half, not == half: auto-fire bullets already
 						# in flight can land extra hits during the loop,
 						# so the exact value varies — phase 2 at/below
 						# 50% HP with the 1.8 s burst interval is the
 						# behaviour under test.
-						if _boss.phase == 2 and _boss.hp <= 30 and is_equal_approx(_boss.current_burst_interval(), 1.8):
+						if _boss.phase == 2 and _boss.hp <= int(_boss.max_hp / 2) and is_equal_approx(_boss.current_burst_interval(), 1.8):
 							print("[SmokeTest] PASS boss phase 2 at 50%% HP (hp %d, burst interval 1.8, tint %s)" % [_boss.hp, _boss.visual.modulate])
 						else:
 							print("[SmokeTest] FAIL boss phase change (phase %d, hp %d, burst interval %.2f)" % [_boss.phase, _boss.hp, _boss.current_burst_interval()])
@@ -2314,7 +2371,7 @@ func _run_smoke_test(delta: float) -> void:
 			if _smoke_timer >= 22.4:
 				# Boss bar shows while a boss is alive and tracks HP.
 				var hud := ui_manager.hud
-				if hud.boss_bar_visible() and hud.get_boss_bar_value() > 0.0 and hud.get_boss_bar_value() <= hud.get_boss_bar_max() and hud.get_boss_bar_max() == 60.0:
+				if hud.boss_bar_visible() and hud.get_boss_bar_value() > 0.0 and hud.get_boss_bar_value() <= hud.get_boss_bar_max() and hud.get_boss_bar_max() == float(_boss.max_hp) if _boss != null and is_instance_valid(_boss) else false:
 					print("[SmokeTest] PASS boss HP bar shows and tracks (value %.0f / max %.0f)" % [hud.get_boss_bar_value(), hud.get_boss_bar_max()])
 				else:
 					print("[SmokeTest] FAIL boss HP bar (visible %s, value %.0f, max %.0f)" % [hud.boss_bar_visible(), hud.get_boss_bar_value(), hud.get_boss_bar_max()])
@@ -2396,7 +2453,9 @@ func _run_smoke_test(delta: float) -> void:
 		32:
 			if _smoke_timer >= 25.5:
 				if _boss != null and is_instance_valid(_boss):
-					_boss.take_hit(999, _boss.global_position)
+					# Lethal by live max_hp — a fixed 999 no longer
+					# kills a 2222-HP Classic after the TTK rebalance.
+					_boss.take_hit(_boss.max_hp + 999, _boss.global_position)
 				# Enemy Fleet: the boss wave only clears once the
 				# field is empty — the boss's escort drones count
 				# too, so clear them like the player would.
@@ -2521,6 +2580,67 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS achievements unlocked (first_blood, boss_slayer)")
 				else:
 					print("[SmokeTest] FAIL achievements (first_blood %s, boss_slayer %s)" % [bool(unlocked.get("first_blood", false)), bool(unlocked.get("boss_slayer", false))])
+				# 10 new achievements (2026-12-09): each unlocks at
+				# its threshold and NOT below it. Fresh tracker (pure
+				# evaluation — never touches the save file).
+				var tr := AchievementTracker.new()
+				var new_ok := true
+				var new_detail := ""
+				# (hook, below, at, id) — call below first (must NOT
+				# unlock), then at (must unlock).
+				var new_specs := [
+					["kills", 24, 25, "rampage"],
+					["kills", 99, 100, "exterminator"],
+					["wave_cleared", 4, 5, "wave5_survivor"],
+					["wave_started", 19, 20, "deep_space"],
+					["score", 24999, 25000, "high_scorer"],
+					["score", 99999, 100000, "score_legend"],
+					["coins", 4999, 5000, "treasure_hunter"],
+					["boss", 4, 5, "boss_hunter"],
+					["games", 24, 25, "dedicated_pilot"],
+					["games", 49, 50, "ace_pilot"],
+				]
+				for spec in new_specs:
+					var kind := str(spec[0])
+					var below := int(spec[1])
+					var at := int(spec[2])
+					var aid := str(spec[3])
+					var res_below: Array = []
+					var res_at: Array = []
+					match kind:
+						"kills":
+							res_below = tr.on_enemy_killed(below)
+							res_at = tr.on_enemy_killed(at)
+						"wave_cleared":
+							res_below = tr.on_wave_cleared(below, true)
+							res_at = tr.on_wave_cleared(at, true)
+						"wave_started":
+							res_below = tr.on_wave_started(below)
+							res_at = tr.on_wave_started(at)
+						"score":
+							res_below = tr.on_score(below)
+							res_at = tr.on_score(at)
+						"coins":
+							res_below = tr.on_coins(below)
+							res_at = tr.on_coins(at)
+						"boss":
+							res_below = tr.on_boss_defeated(below)
+							res_at = tr.on_boss_defeated(at)
+						"games":
+							res_below = tr.on_games_played(below)
+							res_at = tr.on_games_played(at)
+					if aid in res_below or not (aid in res_at):
+						new_ok = false
+						new_detail += "%s below %s / at %s; " % [aid, str(aid in res_below), str(aid in res_at)]
+				# The achievements screen reads the JSON, so all 20
+				# must be defined there (no screen change needed).
+				if tr.definitions.size() != 20:
+					new_ok = false
+					new_detail += "definitions %d (want 20); " % tr.definitions.size()
+				if new_ok:
+					print("[SmokeTest] PASS 10 new achievements unlock at threshold, not below (20 definitions in JSON)")
+				else:
+					print("[SmokeTest] FAIL new achievements (%s)" % new_detail)
 				_smoke_step = 39
 		39:
 			if _smoke_timer >= 30.0:
@@ -2829,6 +2949,27 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS HUD layout inside viewport %s (fire %s, bomb %s, pause %s, banner w %.0f)" % [vp.size, rects["fire"], rects["bomb"], rects["pause"], banner_rect.size.x])
 				else:
 					print("[SmokeTest] FAIL HUD layout at viewport %s" % vp.size)
+				# WAVE label on the LEFT under GUN (2026-12-09, Ben's
+				# final word — the earlier true-centre pinning was
+				# wrong): it must be a child of the left column,
+				# immediately below the GUN label, left-aligned with
+				# the score label, and nowhere near screen centre.
+				var wave_rect := hud.get_wave_label_rect()
+				var gun_rect := hud._gun_label.get_global_rect()
+				var score_rect := hud._score_label.get_global_rect()
+				var wave_parent := hud._wave_label.get_parent()
+				var w_parent_ok := wave_parent is VBoxContainer
+				var w_order_ok := false
+				if w_parent_ok:
+					var w_kids := (wave_parent as VBoxContainer).get_children()
+					w_order_ok = w_kids.find(hud._gun_label) >= 0 and w_kids.find(hud._wave_label) == w_kids.find(hud._gun_label) + 1
+				var w_left_ok := absf(wave_rect.position.x - score_rect.position.x) <= 2.0
+				var w_below_ok := wave_rect.position.y >= gun_rect.end.y - 2.0
+				var w_not_centred := wave_rect.get_center().x < vp.size.x * 0.5 - 50.0
+				if w_parent_ok and w_order_ok and w_left_ok and w_below_ok and w_not_centred:
+					print("[SmokeTest] PASS WAVE label left under GUN (x %.0f, below gun, left-aligned)" % wave_rect.position.x)
+				else:
+					print("[SmokeTest] FAIL WAVE label not left under GUN (parent %s, order %s, left %s, below %s, not-centred %s)" % [w_parent_ok, w_order_ok, w_left_ok, w_below_ok, w_not_centred])
 				_smoke_step = 46
 		46:
 			if _smoke_timer >= 33.3:
@@ -3468,27 +3609,44 @@ func _run_smoke_test(delta: float) -> void:
 				else:
 					print("[SmokeTest] FAIL reset-save Cancel (dialog %s, coins %d vs %d)" % [str(ui_manager._confirm_dialog.visible) if ui_manager._confirm_dialog != null else "none", coins68b, coins68])
 				# Save button (Ben's call, 2026-12-09): top-right, opposite
-				# Back. Pressing it confirms the auto-save in the note.
+				# Back. Pressing it confirms the auto-save in the note
+				# AND in a centered toast (the note alone was too subtle).
 				if settings_screen._save_button != null and settings_screen._save_button.visible:
 					settings_screen._save_button.pressed.emit()
-					if settings_screen._note_label.text == "✓ Settings saved.":
-						print("[SmokeTest] PASS save button confirms (note shows saved)")
+					if settings_screen._note_label.text == "✓ Settings saved." and settings_screen._save_toast != null and settings_screen._save_toast.visible:
+						print("[SmokeTest] PASS save button confirms (note + centered toast visible)")
 					else:
-						print("[SmokeTest] FAIL save button (note '%s')" % settings_screen._note_label.text)
+						print("[SmokeTest] FAIL save button (note '%s', toast %s)" % [settings_screen._note_label.text, str(settings_screen._save_toast.visible) if settings_screen._save_toast != null else "missing"])
 				else:
 					print("[SmokeTest] FAIL save button missing")
-				# Tap-only OptionButtons (Ben's call, 2026-12-09): a
-				# scroll-drag over quality/fps must not change them.
-				# Wiring check: each OptionButton has the drag guard
-				# connected to gui_input.
-				var tap_only_ok := true
-				for opt_btn in [settings_screen._difficulty_button, settings_screen._quality_button, settings_screen._fps_button, settings_screen._handedness_button, settings_screen._language_button]:
-					if opt_btn.gui_input.get_connections().is_empty():
-						tap_only_ok = false
-				if tap_only_ok:
-					print("[SmokeTest] PASS tap-only drag guard wired on all 5 settings OptionButtons")
+				# OptionButton scroll-drag (Ben's re-report, 2026-12-09):
+				# the old gui_input guard never fired — the popup is
+				# modal and grabs the drag. The fix lives in _input
+				# (MenuScreen._update_drag hides the popup past the
+				# 12 px deadzone). Simulate it: open the quality popup,
+				# press on the button, drag 40 px down, and assert the
+				# popup is gone and the value did not change. Then a
+				# clean tap (open, no drag) must still show the popup.
+				var q_btn := settings_screen._quality_button
+				# The quality row can sit below the fold at this
+				# viewport size (its global centre was y=1254 while
+				# the scroll rect ends at y~1217) — a real finger can
+				# only press a visible button, so scroll the list
+				# until the button is in view first. The layout
+				# catches up next frame, so when a scroll was needed
+				# the drag test is deferred to step 681.
+				var _q_scroll := settings_screen._scroll
+				var _q_srect := _q_scroll.get_global_rect()
+				var _q_crect := q_btn.get_global_rect()
+				if _q_crect.get_center().y > _q_srect.end.y - 20.0 or _q_crect.get_center().y < _q_srect.position.y + 20.0:
+					_q_scroll.scroll_vertical += _q_crect.get_center().y - (_q_srect.position.y + 120.0)
+					_smoke_step = 681
 				else:
-					print("[SmokeTest] FAIL tap-only drag guard missing on a settings OptionButton")
+					_smoke_test_option_drag(settings_screen)
+					_smoke_step = 69
+		681:
+			if _smoke_timer >= 62.6:
+				_smoke_test_option_drag(ui_manager.get_screen("settings") as SettingsScreen)
 				_smoke_step = 69
 		69:
 			if _smoke_timer >= 62.8:
@@ -3736,10 +3894,37 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS credits layout (panel %s)" % credits_screen.get_panel_rect())
 				else:
 					print("[SmokeTest] FAIL credits layout (err '%s')" % layout_err)
+				# Credits ship previews (2026-12-09, Ben): Aurora AND
+				# Celestia side by side — both ship textures present.
+				var preview_paths: Array = []
+				var cstack: Array = [credits_screen as Node]
+				while not cstack.is_empty():
+					var cnode: Node = cstack.pop_back()
+					if cnode is TextureRect and (cnode as TextureRect).texture != null:
+						preview_paths.append((cnode as TextureRect).texture.resource_path)
+					for cchild in cnode.get_children():
+						cstack.append(cchild)
+				var has_aurora := "res://assets/ships/aurora/aurora.png" in preview_paths
+				var has_celestia := "res://assets/ships/celestia/celestia.png" in preview_paths
+				if has_aurora and has_celestia:
+					print("[SmokeTest] PASS credits shows Aurora + Celestia previews")
+				else:
+					print("[SmokeTest] FAIL credits previews (aurora %s, celestia %s, found %s)" % [str(has_aurora), str(has_celestia), str(preview_paths)])
 				ui_manager.show_main_menu()
 				_smoke_step = 84
 		84:
 			if _smoke_timer >= 71.6:
+				# Main-menu button order (2026-12-09, Ben's dictation):
+				# PLAY, SHIPS, HANGAR, LEVELS, ACHIEVEMENTS, ENEMY
+				# DATABASE, PILOT GUIDE, POWER-UP DATABASE, SETTINGS,
+				# CREDITS — order only, labels/colours/targets untouched.
+				var menu := ui_manager.get_screen("main_menu") as MainMenuScreen
+				var order: Array = (menu._buttons as Dictionary).keys()
+				var want_order := ["play", "ships", "hangar", "levels", "achievements", "enemy_database", "pilot_guide", "powerup_database", "settings", "credits"]
+				if order == want_order:
+					print("[SmokeTest] PASS main-menu buttons in Ben's order (PLAY, SHIPS, HANGAR, LEVELS, ACHIEVEMENTS, ENEMY DATABASE, PILOT GUIDE, POWER-UP DATABASE, SETTINGS, CREDITS)")
+				else:
+					print("[SmokeTest] FAIL main-menu button order (%s)" % str(order))
 				# P0 (2026-12-08, Ben's v3 playtest: "enemy doesn't
 				# die"): the old suite only ever hurt the boss with
 				# DIRECT take_hit calls — never with live player
@@ -4194,6 +4379,20 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS pilot guide first launch: auto-shows on page 1")
 				else:
 					print("[SmokeTest] FAIL pilot guide first launch (shown %s page1 %s current %s)" % [shown, page1, ui_manager.get_current_screen()])
+				# Session guard (2026-12-09, Ben: guide showed twice
+				# on entry): turn to page 2, then call the trigger
+				# AGAIN — the guide must stay put on page 2, not
+				# reset/re-show. A second call is a no-op in-session.
+				if shown and page1:
+					guide._next_button.pressed.emit()
+					ui_manager.suppress_first_launch_guide = false
+					ui_manager.maybe_show_first_launch_guide()
+					ui_manager.suppress_first_launch_guide = true
+					var still_guide := ui_manager.get_current_screen() == "pilot_guide" and guide._page_index == 1
+					if still_guide:
+						print("[SmokeTest] PASS pilot guide session guard: second trigger does not re-show or reset (still page 2)")
+					else:
+						print("[SmokeTest] FAIL pilot guide session guard (current %s page %d)" % [ui_manager.get_current_screen(), guide._page_index])
 				if shown and page1:
 					guide._skip_button.pressed.emit()
 					var saved := bool(SaveManager.load_data().get("player", {}).get("pilot_guide_seen", false))
@@ -4285,9 +4484,9 @@ func _run_smoke_test(delta: float) -> void:
 					ok = false
 				if gunner.is_empty() or not is_equal_approx(float(gunner["fire_interval"]), Gunner.FIRE_INTERVAL):
 					ok = false
-				if boss_classic.is_empty() or int(boss_classic["hp"]) != Boss.BASE_HP:
+				if boss_classic.is_empty() or int(boss_classic["hp"]) != int(EnemyConfig.get_boss_def("classic").get("base_hp", Boss.BASE_HP)):
 					ok = false
-				if boss_omega.is_empty() or int(boss_omega["hp"]) != 200:
+				if boss_omega.is_empty() or int(boss_omega["hp"]) != int(EnemyConfig.get_boss_def("omega").get("base_hp", 200)):
 					ok = false
 				if carrier.is_empty() or int(carrier["hp"]) != 10:
 					ok = false
@@ -4303,7 +4502,7 @@ func _run_smoke_test(delta: float) -> void:
 				var note := db != null and _smoke_has_label_text(db, "Elite") and not _smoke_has_label_text(db, "Bombers")
 				var cats := db != null and _smoke_has_label_text(db, "STANDARD FIGHTERS") and _smoke_has_label_text(db, "ADVANCED FIGHTERS") and _smoke_has_label_text(db, "CARRIERS") and _smoke_has_label_text(db, "BOSSES") and _smoke_has_label_text(db, "HAZARDS")
 				if ok and note and cats:
-					print("[SmokeTest] PASS enemy database: 20 entries, stats match live config (drone HP %d, gunner interval %.1fs, classic HP %d, omega HP 200, carrier HP 10, 7 bosses), hits/TTK math correct" % [live_drone_hp, Gunner.FIRE_INTERVAL, Boss.BASE_HP])
+					print("[SmokeTest] PASS enemy database: 20 entries, stats match live config (drone HP %d, gunner interval %.1fs, classic HP %d, omega HP %d, carrier HP 10, 7 bosses), hits/TTK math correct" % [live_drone_hp, Gunner.FIRE_INTERVAL, int(EnemyConfig.get_boss_def("classic").get("base_hp", Boss.BASE_HP)), int(EnemyConfig.get_boss_def("omega").get("base_hp", 200))])
 				else:
 					print("[SmokeTest] FAIL enemy database (entries %d ok %s note %s cats %s bosses %d)" % [entries.size(), ok, note, cats, boss_count])
 				_smoke_step = 113
@@ -4469,8 +4668,10 @@ func _run_smoke_test(delta: float) -> void:
 				# Enemy Fleet: pin wave 8 (carrier gate open, every
 				# type available) and spawn each new enemy through
 				# the real spawner path. HP is checked against the
-				# live wave scaling (base x (1 + 10% x 7) on NORMAL),
-				# score and sprite against the scene/registry.
+				# live wave scaling (Spawner.wave_hp_multiplier —
+				# the same helper the spawner uses, so the test can
+				# never drift from the game), score and sprite
+				# against the scene/registry.
 				# The player is invulnerable so the new fire
 				# patterns can't kill it mid-suite.
 				_spawner.start_at_wave(8)
@@ -4479,7 +4680,7 @@ func _run_smoke_test(delta: float) -> void:
 				var fleet_bases := {"raider": 2, "viper": 2, "marauder": 3, "phantom": 4, "bomber": 3, "interceptor": 1, "carrier": 10}
 				var fleet_scores := {"raider": 150, "viper": 175, "marauder": 300, "phantom": 400, "bomber": 300, "interceptor": 200, "carrier": 500}
 				var fleet_sprites := {"raider": "res://assets/enemies/fighters/s1_fighter_04.png", "viper": "res://assets/enemies/fighters/s2_fighter_01.png", "marauder": "res://assets/enemies/advanced/s1_advanced_02.png", "phantom": "res://assets/enemies/advanced/s2_advanced_01.png", "bomber": "res://assets/ships/enemies/bomber.png", "interceptor": "res://assets/ships/enemies/interceptor.png", "carrier": "res://assets/enemies/carriers/carrier_01.png"}
-				var hp_mult := GameManager.get_enemy_hp_multiplier() * (1.0 + Spawner.WAVE_HP_SCALE_PER_WAVE * float(_spawner.get_wave() - 1))
+				var hp_mult := GameManager.get_enemy_hp_multiplier() * Spawner.wave_hp_multiplier(_spawner.get_wave())
 				var fleet_ok := true
 				var fleet_detail := ""
 				for type in fleet_bases.keys():
@@ -4525,14 +4726,16 @@ func _run_smoke_test(delta: float) -> void:
 				# Enemy Fleet: every one of the 7 bosses is
 				# encounterable via debug spawn — id, name, HP,
 				# phase count, score and sprite all match the def.
+				# HP comes from the LIVE def (base_hp), so the
+				# specs never go stale when the rebalance moves.
 				var boss_specs := [
-					["classic", "CLASSIC", 60, 2, 1000],
-					["overlord", "THE OVERLORD", 80, 2, 1500],
-					["destroyer", "THE DESTROYER", 100, 2, 2000],
-					["voidlord", "THE VOID LORD", 120, 2, 2500],
-					["ravager", "THE RAVAGER", 140, 2, 3000],
-					["eclipse", "THE ECLIPSE", 160, 2, 3500],
-					["omega", "THE OMEGA", 200, 3, 5000],
+					["classic", "CLASSIC", 2, 1000],
+					["overlord", "THE OVERLORD", 2, 1500],
+					["destroyer", "THE DESTROYER", 2, 2000],
+					["voidlord", "THE VOID LORD", 2, 2500],
+					["ravager", "THE RAVAGER", 2, 3000],
+					["eclipse", "THE ECLIPSE", 2, 3500],
+					["omega", "THE OMEGA", 3, 5000],
 				]
 				var bosses_ok := true
 				var bosses_detail := ""
@@ -4548,10 +4751,11 @@ func _run_smoke_test(delta: float) -> void:
 						bosses_detail += "%s did not spawn; " % spec[0]
 						boss_idx += 1
 						continue
+					var want_hp := int(EnemyConfig.get_boss_def(str(spec[0])).get("base_hp", 0))
 					var sprite := boss.get_node_or_null("Visual/ShipSprite") as Sprite2D
 					var sprite_path := sprite.texture.resource_path if sprite != null and sprite.texture != null else "none"
 					var want_sprite := "res://assets/enemies/bosses/%s.png" % spec[0]
-					if boss.get_boss_id() != str(spec[0]) or boss.get_boss_name() != str(spec[1]) or boss.hp != int(spec[2]) or boss.phase != 1 or boss.get_phase_count() != int(spec[3]) or boss.score_value != int(spec[4]) or sprite_path != want_sprite:
+					if boss.get_boss_id() != str(spec[0]) or boss.get_boss_name() != str(spec[1]) or boss.hp != want_hp or boss.phase != 1 or boss.get_phase_count() != int(spec[2]) or boss.score_value != int(spec[3]) or sprite_path != want_sprite:
 						bosses_ok = false
 						bosses_detail += "%s id %s name %s hp %d phase %d/%d score %d sprite %s; " % [spec[0], boss.get_boss_id(), boss.get_boss_name(), boss.hp, boss.phase, boss.get_phase_count(), boss.score_value, sprite_path]
 					# Boss escort: 2 + (boss_index % 3) drones at entry.
@@ -4571,17 +4775,17 @@ func _run_smoke_test(delta: float) -> void:
 						if enemy != null and is_instance_valid(enemy):
 							enemy.take_hit(999, enemy.global_position)
 				if bosses_ok:
-					print("[SmokeTest] PASS all 7 bosses spawn by id (Classic 60 HP … Omega 200 HP, 3 phases, 5000 score) with def names, phases and sprites")
+					print("[SmokeTest] PASS all 7 bosses spawn by id (Classic %d HP … Omega %d HP, 3 phases, 5000 score) with def names, phases and sprites" % [int(EnemyConfig.get_boss_def("classic").get("base_hp", 0)), int(EnemyConfig.get_boss_def("omega").get("base_hp", 0))])
 				else:
 					print("[SmokeTest] FAIL boss sweep (%s)" % bosses_detail)
 				_smoke_step = 125
 		125:
 			if _smoke_timer >= 97.8:
 				# Enemy Fleet: Omega phase transitions with attack
-				# changes — 200 -> 132 (66%) is phase 2
-				# (spiral + summon), 132 -> 66 (33%) is phase 3
-				# (radial + stream + spread). Each transition
-				# banners with the boss name.
+				# changes — phase 2 at its def threshold (66%),
+				# phase 3 at 33%. Hit counts and HP targets come
+				# from the LIVE max_hp and the def thresholds, so
+				# the test never goes stale when boss HP moves.
 				var omega := debug_spawn_boss_by_id("omega")
 				if omega == null or not is_instance_valid(omega):
 					print("[SmokeTest] FAIL omega did not spawn for phase test")
@@ -4589,26 +4793,32 @@ func _run_smoke_test(delta: float) -> void:
 				else:
 					var omega_ok := true
 					var omega_detail := ""
-					for i in 68:
+					var omega_max := omega.max_hp
+					var omega_phases: Array = EnemyConfig.get_boss_def("omega").get("phases", [])
+					var p2_hp := int(omega_max * float((omega_phases[1] as Dictionary).get("threshold", 0.66))) if omega_phases.size() > 1 else int(omega_max * 0.66)
+					var p3_hp := int(omega_max * float((omega_phases[2] as Dictionary).get("threshold", 0.33))) if omega_phases.size() > 2 else int(omega_max * 0.33)
+					var hits_to_p2 := omega_max - p2_hp
+					var hits_to_p3 := p2_hp - p3_hp
+					for i in hits_to_p2:
 						if is_instance_valid(omega):
 							omega.take_hit(1, omega.global_position)
-					if not is_instance_valid(omega) or omega.phase != 2 or omega.hp != 132 or not ("spiral" in omega.get_active_attacks() and "summon" in omega.get_active_attacks()):
+					if not is_instance_valid(omega) or omega.phase != 2 or omega.hp != p2_hp or not ("spiral" in omega.get_active_attacks() and "summon" in omega.get_active_attacks()):
 						omega_ok = false
-						omega_detail += "P2 phase %d hp %d attacks %s; " % [omega.phase if is_instance_valid(omega) else -1, omega.hp if is_instance_valid(omega) else -1, omega.get_active_attacks() if is_instance_valid(omega) else []]
+						omega_detail += "P2 phase %d hp %d (want %d) attacks %s; " % [omega.phase if is_instance_valid(omega) else -1, omega.hp if is_instance_valid(omega) else -1, p2_hp, omega.get_active_attacks() if is_instance_valid(omega) else []]
 					elif not (ui_manager.hud.banner_visible() and "THE OMEGA ENRAGED" in ui_manager.hud.banner_text() and "PHASE 2" in ui_manager.hud.banner_text()):
 						omega_ok = false
 						omega_detail += "P2 banner '%s'; " % ui_manager.hud.banner_text()
-					for i in 66:
+					for i in hits_to_p3:
 						if is_instance_valid(omega):
 							omega.take_hit(1, omega.global_position)
-					if not is_instance_valid(omega) or omega.phase != 3 or omega.hp != 66 or not ("radial" in omega.get_active_attacks() and "aimed_stream" in omega.get_active_attacks() and "aimed_spread" in omega.get_active_attacks()):
+					if not is_instance_valid(omega) or omega.phase != 3 or omega.hp != p3_hp or not ("radial" in omega.get_active_attacks() and "aimed_stream" in omega.get_active_attacks() and "aimed_spread" in omega.get_active_attacks()):
 						omega_ok = false
-						omega_detail += "P3 phase %d hp %d attacks %s; " % [omega.phase if is_instance_valid(omega) else -1, omega.hp if is_instance_valid(omega) else -1, omega.get_active_attacks() if is_instance_valid(omega) else []]
+						omega_detail += "P3 phase %d hp %d (want %d) attacks %s; " % [omega.phase if is_instance_valid(omega) else -1, omega.hp if is_instance_valid(omega) else -1, p3_hp, omega.get_active_attacks() if is_instance_valid(omega) else []]
 					elif not (ui_manager.hud.banner_visible() and "THE OMEGA ENRAGED" in ui_manager.hud.banner_text() and "PHASE 3" in ui_manager.hud.banner_text()):
 						omega_ok = false
 						omega_detail += "P3 banner '%s'; " % ui_manager.hud.banner_text()
 					if omega_ok:
-						print("[SmokeTest] PASS omega phases: 200 -> 132 phase 2 (spiral + summon), 132 -> 66 phase 3 (radial + stream + spread), named enraged banners")
+						print("[SmokeTest] PASS omega phases: %d -> %d phase 2 (spiral + summon), %d -> %d phase 3 (radial + stream + spread), named enraged banners" % [omega_max, p2_hp, p2_hp, p3_hp])
 					else:
 						print("[SmokeTest] FAIL omega phases (%s)" % omega_detail)
 					_smoke_step = 126
@@ -4619,13 +4829,18 @@ func _run_smoke_test(delta: float) -> void:
 				# 1250 score / 125 coins / 250 XP). Then Classic
 				# proves the 50% phase change with its named banner.
 				var hud := ui_manager.hud
-				var hud_ok := hud.boss_bar_visible() and _smoke_has_label_text(hud, "THE OMEGA") and _smoke_has_label_text(hud, "PHASE 3") and hud.get_boss_bar_max() == 200.0
+				var hud_ok := hud.boss_bar_visible() and _smoke_has_label_text(hud, "THE OMEGA") and _smoke_has_label_text(hud, "PHASE 3") and hud.get_boss_bar_max() == float(_boss.max_hp) if _boss != null and is_instance_valid(_boss) else false
 				if hud_ok:
-					print("[SmokeTest] PASS boss HUD: 'THE OMEGA' title + PHASE 3 label, bar max 200")
+					print("[SmokeTest] PASS boss HUD: 'THE OMEGA' title + PHASE 3 label, bar max %d" % _boss.max_hp)
 				else:
 					print("[SmokeTest] FAIL boss HUD (visible %s, title %s, phase label %s, max %.0f)" % [hud.boss_bar_visible(), _smoke_has_label_text(hud, "THE OMEGA"), _smoke_has_label_text(hud, "PHASE 3"), hud.get_boss_bar_max()])
 				if _boss != null and is_instance_valid(_boss):
-					_boss.take_hit(999, _boss.global_position)
+					# Lethal by live max_hp — a fixed 999 no longer
+					# kills a 54192-HP Omega after the TTK rebalance;
+					# the boss slot must free or the Classic spawn
+					# below is refused and the phase check reads the
+					# still-living Omega.
+					_boss.take_hit(_boss.max_hp + 999, _boss.global_position)
 					if _last_boss_award.get("score", 0) == 1250 and _last_boss_award.get("coins", 0) == 125 and _last_boss_award.get("xp", 0) == 250:
 						print("[SmokeTest] PASS boss tier award: Omega tier 6 pays 1250 score / 125 coins / 250 XP")
 					else:
@@ -4634,7 +4849,10 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] FAIL omega missing for tier award check")
 				var classic := debug_spawn_boss_by_id("classic")
 				if classic != null and is_instance_valid(classic):
-					for i in 30:
+					# Deal exactly half the live max HP (2222 after
+					# the TTK rebalance) so it sits at the 50%
+					# phase-2 threshold.
+					for i in int(classic.max_hp / 2):
 						if is_instance_valid(classic):
 							classic.take_hit(1, classic.global_position)
 					if classic.phase == 2 and is_equal_approx(classic.current_burst_interval(), 1.8) and ui_manager.hud.banner_visible() and "CLASSIC ENRAGED" in ui_manager.hud.banner_text():
@@ -4696,6 +4914,19 @@ func _run_smoke_test(delta: float) -> void:
 				if carrier == null or not is_instance_valid(carrier):
 					print("[SmokeTest] FAIL carrier did not spawn for launch test")
 				else:
+					# Deterministic launch: put the carrier on screen
+					# (y=120, so the y>20 timer gate is already met)
+					# and arm the launch timer to 0.1 s. The natural
+					# 2.5 s timer + descent from y=-60 is timing-flaky
+					# headless (physics lags the smoke timer, so the
+					# launch sometimes lands past the step-129 wait
+					# and cascades into the shield/magnet/missile
+					# steps). The launch mechanism itself is proven
+					# by the debug run (carrier launched at y=173,
+					# summon requested, 2 drones); this just makes
+					# the test not depend on wall-clock physics.
+					carrier.global_position = Vector2(get_viewport().get_visible_rect().size.x * 0.5, 120.0)
+					carrier._launch_timer = 0.1
 					print("[SmokeTest] carrier spawned for launch test (launch in ~2.5 s once on screen)")
 				_smoke_step = 129
 		129:
@@ -4880,6 +5111,17 @@ func _run_smoke_test(delta: float) -> void:
 				var near_coin := POWERUP_SCENE.instantiate() as Powerup
 				add_child(near_coin)
 				near_coin.setup(Powerup.Type.COIN, player.global_position + Vector2(250, -40))
+				# In-game pickup size (2026-12-09, Ben: pickups must
+				# render smaller than the drones): non-HEAL pickups
+				# at 0.8 (coin 44 px -> ~35 px), HEAL stays 0.5.
+				var heal_pu := POWERUP_SCENE.instantiate() as Powerup
+				add_child(heal_pu)
+				heal_pu.setup(Powerup.Type.HEAL, player.global_position + Vector2(250, 40))
+				if is_equal_approx(near_coin._base_scale, Powerup.DEFAULT_SCALE) and is_equal_approx(heal_pu._base_scale, Powerup.HEAL_SCALE):
+					print("[SmokeTest] PASS pickup scale: coin/magnet 0.8 (smaller than drones), HEAL 0.5")
+				else:
+					print("[SmokeTest] FAIL pickup scale (coin %.2f want 0.80, heal %.2f want 0.50)" % [near_coin._base_scale, heal_pu._base_scale])
+				heal_pu.queue_free()
 				var far_coin := POWERUP_SCENE.instantiate() as Powerup
 				add_child(far_coin)
 				far_coin.setup(Powerup.Type.COIN, player.global_position + Vector2(500, -40))
@@ -5199,6 +5441,25 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS power-up database: 12 entries (all power-ups incl. Multi-Shot), effect texts shown")
 				else:
 					print("[SmokeTest] FAIL power-up database (entries %d, want 12, texts %s)" % [entries.size(), texts_ok])
+				# Database icons small (2026-12-09, Ben: the 72 px icons
+				# were bigger than the enemy drones): every card icon
+				# must render at 40 px, under the ~44 px drone size.
+				var icon_sizes: Array = []
+				var stack: Array = [db as Node]
+				while not stack.is_empty():
+					var node: Node = stack.pop_back()
+					if node is TextureRect:
+						icon_sizes.append((node as TextureRect).custom_minimum_size)
+					for child in node.get_children():
+						stack.append(child)
+				var icons_ok := icon_sizes.size() == 12
+				for s in icon_sizes:
+					if not is_equal_approx((s as Vector2).x, 40.0) or (s as Vector2).x > 44.0:
+						icons_ok = false
+				if icons_ok:
+					print("[SmokeTest] PASS power-up database icons are 40 px (12 cards, all <= 44 px)")
+				else:
+					print("[SmokeTest] FAIL power-up database icons (count %d, sizes %s)" % [icon_sizes.size(), str(icon_sizes)])
 				var db_screen := db as MenuScreen
 				db_screen.get_back_button().pressed.emit()
 				if ui_manager.get_current_screen() == "main_menu":
@@ -5357,6 +5618,31 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 163
 		163:
 			if _smoke_timer >= 130.6:
+				# Background cover (Ben's Wave-12 screenshot, 2026-12-09:
+				# galaxy as a centred rectangle, black bars left/right
+				# on his 2:1 phone). Resize to a phone ratio and check
+				# the bg covers the visible rect, then 16:9, then back.
+				# Uses the Wave-12 theme (bg_horizon, the narrowest
+				# tile at 225 px) — the exact failing case.
+				var starfield164 := $Starfield as Node2D
+				if starfield164 != null and starfield164.has_method("get_bg_rect"):
+					starfield164._bg_current.texture = load("res://assets/backgrounds/bg_horizon.png") as Texture2D
+					starfield164._layout_background()
+				get_viewport().size = Vector2(2048, 1024)
+				_smoke_step = 164
+		164:
+			if _smoke_timer >= 131.0:
+				_smoke_check_bg_cover("2:1 phone (2048x1024)")
+				get_viewport().size = Vector2(1280, 720)
+				_smoke_step = 165
+		165:
+			if _smoke_timer >= 131.4:
+				_smoke_check_bg_cover("16:9 (1280x720)")
+				get_viewport().size = Vector2(1280, 1280)
+				_smoke_step = 166
+		166:
+			if _smoke_timer >= 131.8:
+				_smoke_check_bg_cover("square (1280x1280)")
 				AudioManager.shutdown_audio()
 				print("[SmokeTest] DONE — quitting")
 				get_tree().quit()

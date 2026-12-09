@@ -35,11 +35,28 @@ const ASTEROID_INTERVAL: float = 2.6
 const MAX_ACTIVE_ENEMIES: int = 14
 ## Wave scaling (2026-12-09, Job 2): the Enemy Database reads these,
 ## so its scaling note and the spawner can never disagree. HP grows
-## +10% per wave past 1 (times the difficulty multiplier); speed
-## grows +5% per wave past 1, capped at +50%.
-const WAVE_HP_SCALE_PER_WAVE: float = 0.10
+## +18% per wave past 1 PLUS a quadratic term (+1.2% x (wave-1)^2,
+## times the difficulty multiplier); speed grows +5% per wave past
+## 1, capped at +50%. The quadratic term is what makes late enemies
+## real bullet sponges: a flat linear scale cannot outrun the
+## player's own damage growth (+1 laser damage every ~3 waves), so
+## with a linear scale alone a wave-25 phantom still died in 3-4
+## hits. With the quadratic term the hits-to-kill gradient is:
+## wave 1 drone 1 / phantom 4, wave 10 drone 1 / phantom 4, wave 15
+## drone 2 / phantom 5, wave 25 drone 2 / phantom 6, carrier 14.
+## wave_hp_multiplier() is the single source of truth — the spawner
+## and the smoke fleet test both call it.
+const WAVE_HP_SCALE_PER_WAVE: float = 0.18
+const WAVE_HP_SCALE_QUADRATIC: float = 0.012
 const WAVE_SPEED_SCALE_PER_WAVE: float = 0.05
 const WAVE_SPEED_SCALE_CAP: float = 10.0
+
+
+## Enemy HP multiplier for a wave (before the difficulty
+## multiplier): 1 + 0.18 x (wave-1) + 0.012 x (wave-1)^2.
+static func wave_hp_multiplier(wave: int) -> float:
+	var w := float(maxi(1, wave) - 1)
+	return 1.0 + WAVE_HP_SCALE_PER_WAVE * w + WAVE_HP_SCALE_QUADRATIC * w * w
 ## Enemy Fleet (2026-12-09): wave-weighted picks (ENEMY_PLAN.md
 ## §10d). Each entry is [type, weight]; the pick rolls the table for
 ## the current wave band. Carrier is gated separately (wave 8+, max 1
@@ -324,7 +341,7 @@ func _start_wave(new_wave: int) -> void:
 	_wave = new_wave
 	_wave_started = true
 	_breather = false
-	_wave_budget = 0 if is_boss_wave(_wave) else 8 + 2 * (_wave - 1)
+	_wave_budget = 0 if is_boss_wave(_wave) else 10 + 3 * (_wave - 1)
 	_spawned_this_wave = 0
 	_spawns_done = false
 	_boss_requested = false
@@ -407,7 +424,7 @@ func _spawn_enemy_at(type: String, pos: Vector2) -> EnemyBase:
 	var enemy := scene.instantiate() as EnemyBase
 	# Scaling is applied BEFORE add_child: EnemyBase._ready() copies
 	# max_hp into hp, so max_hp must already be final.
-	var hp_mult := GameManager.get_enemy_hp_multiplier() * (1.0 + WAVE_HP_SCALE_PER_WAVE * float(_wave - 1))
+	var hp_mult := GameManager.get_enemy_hp_multiplier() * wave_hp_multiplier(_wave)
 	var speed_mult := 1.0 + WAVE_SPEED_SCALE_PER_WAVE * minf(float(_wave - 1), WAVE_SPEED_SCALE_CAP)
 	enemy.max_hp = maxi(1, int(round(enemy.max_hp * hp_mult)))
 	enemy.move_speed = enemy.move_speed * speed_mult
@@ -442,7 +459,7 @@ func _spawn_extra_enemy(type: String, pos: Vector2, texture_path: String = "") -
 		var tex := load(texture_path) as Texture2D
 		if sprite != null and tex != null:
 			sprite.texture = tex
-	var hp_mult := GameManager.get_enemy_hp_multiplier() * (1.0 + WAVE_HP_SCALE_PER_WAVE * float(_wave - 1))
+	var hp_mult := GameManager.get_enemy_hp_multiplier() * wave_hp_multiplier(_wave)
 	var speed_mult := 1.0 + WAVE_SPEED_SCALE_PER_WAVE * minf(float(_wave - 1), WAVE_SPEED_SCALE_CAP)
 	enemy.max_hp = maxi(1, int(round(enemy.max_hp * hp_mult)))
 	enemy.move_speed = enemy.move_speed * speed_mult

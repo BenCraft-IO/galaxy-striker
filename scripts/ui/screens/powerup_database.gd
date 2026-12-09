@@ -49,7 +49,7 @@ func _build_card(entry: Dictionary) -> void:
 	_content.add_child(card)
 	var box := UIStyle.make_vbox(card, 6)
 	var head := UIStyle.make_hbox(box, 12)
-	head.add_child(_make_sprite(entry.get("icon") as Texture2D, 72.0))
+	head.add_child(_make_sprite(entry.get("icon") as Texture2D, 40.0))
 	var name_box := UIStyle.make_vbox(head, 2)
 	name_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_box.add_child(UIStyle.make_label(str(entry.get("name", "?")), 20, UIStyle.COLOR_VIOLET))

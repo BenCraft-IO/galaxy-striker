@@ -91,6 +91,12 @@ const FULL_LIFE_SCORE: int = 100
 ## rendered nearly double a drone (~50 px). At 0.5 it is 48 px —
 ## just under a drone, still easy to see and collect.
 const HEAL_SCALE: float = 0.5
+## Default pickup size (2026-12-09, Ben's call): non-HEAL pickups
+## rendered at native scale (~44-57 px), the same size as or bigger
+## than the drones (~29-51 px). At 0.8 they render a little smaller
+## than the drones (magnet 57 -> ~46 px, star 53 -> ~42 px) — the
+## pickups read as pickups, not enemies. HEAL stays 0.5.
+const DEFAULT_SCALE: float = 0.8
 ## WEAPON at the cap: the pickup converts to score (same value as a
 ## STAR — a visible reward, not a silent nothing).
 const WEAPON_MAX_SCORE: int = 250
@@ -139,7 +145,7 @@ func deactivate() -> void:
 
 func setup(powerup_type: int, spawn_position: Vector2) -> void:
 	type = powerup_type
-	_base_scale = HEAL_SCALE if powerup_type == Type.HEAL else 1.0
+	_base_scale = HEAL_SCALE if powerup_type == Type.HEAL else DEFAULT_SCALE
 	_age = 0.0
 	_weapon_variant_timer = 0.0
 	global_position = spawn_position

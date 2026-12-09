@@ -36,7 +36,12 @@ func _build_content() -> void:
 	var logo := UIStyle.make_icon("res://assets/ui/logo_galaxy_striker.png", 118.0)
 	logo.custom_minimum_size = Vector2(320, 117)
 	_content.add_child(logo)
-	_content.add_child(UIStyle.make_ship_preview("aurora", 100.0))
+	# First ship + final ship side by side (Ben, 2026-12-09):
+	# Aurora is where the journey starts, Celestia is where it ends.
+	var ship_row := UIStyle.make_hbox(_content, 12)
+	ship_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	ship_row.add_child(UIStyle.make_ship_preview("aurora", 100.0))
+	ship_row.add_child(UIStyle.make_ship_preview("celestia", 100.0))
 	_content.add_child(UIStyle.make_label(Localization.translate("subtitle", GameManager.language), 18, UIStyle.COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	_content.add_child(UIStyle.make_label("Created By BenCraft-IO", 28, UIStyle.COLOR_AMBER, HORIZONTAL_ALIGNMENT_CENTER))
 	_content.add_child(UIStyle.make_label("Game concept, creative direction and project ownership: BenCraft-IO and it's team.", 16, UIStyle.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER, true))
