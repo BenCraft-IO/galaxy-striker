@@ -3,12 +3,10 @@ extends MenuScreen
 ## Credits — Job 2 rewrite (2026-12-09), links corrected 2026-12-09.
 ## Creator credit is BenCraft-IO: "Created By BenCraft-IO", and the
 ## development note reads "BenCraft-IO and it's team" (Ben's words).
-## The old "Design and code: Ruhi (Muse) with Ben" line and the "all
-## art and audio are original works" claim are gone — the artwork is
-## AI-generated atlas art (cleaned and cut by the team) and the audio
-## is synthesized, and the credits say so honestly. Development tools
-## are acknowledged only in the technical acknowledgements section,
-## never as creators. Social links open the verified public profiles
+## Credits are limited to the studio/team, engine, and factual asset
+## acknowledgements. No AI tool, assistant, or development-service
+## contribution note is displayed in the game. Social links open the
+## verified public profiles
 ## externally (OS.shell_open — the game itself stays fully offline,
 ## no social login to play). GitHub and Telegram were verified live
 ## on 2026-12-09; X is Ben's personal account @benjiralahi, corrected
