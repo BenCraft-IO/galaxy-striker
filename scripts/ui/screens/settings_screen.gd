@@ -53,10 +53,18 @@ var _controls_header: Label
 var _data_header: Label
 var _note_label: Label
 
+## Tap-only OptionButton state (Ben's call, 2026-12-09): a scroll-drag
+## that starts on an OptionButton must not change it.
+var _opt_press_pos: Vector2 = Vector2.ZERO
+var _opt_dragging: bool = false
+
 
 func _init() -> void:
 	screen_title = "SETTINGS"
 	localized_title_key = "settings"
+	# Save button top-right, opposite the Back button (Ben's call,
+	# 2026-12-09) — a confirmation tap for the auto-save.
+	show_save_button = true
 
 
 func _build_content() -> void:
@@ -96,6 +104,7 @@ func _build_content() -> void:
 	_difficulty_button.custom_minimum_size = Vector2(320, 48)
 	_difficulty_button.add_theme_font_size_override("font_size", 20)
 	_difficulty_button.item_selected.connect(_on_difficulty_selected)
+	_make_option_tap_only(_difficulty_button)
 	_content.add_child(_difficulty_button)
 	_content.add_child(UIStyle.make_label("Easy: tougher ship, slower bullets. Hard: fewer lives, faster enemies.", 15, UIStyle.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER, true))
 
@@ -121,6 +130,7 @@ func _build_content() -> void:
 	_quality_button.custom_minimum_size = Vector2(320, 48)
 	_quality_button.add_theme_font_size_override("font_size", 20)
 	_quality_button.item_selected.connect(_on_quality_selected)
+	_make_option_tap_only(_quality_button)
 	_content.add_child(_quality_button)
 
 	_fps_label = UIStyle.make_label("FRAME RATE", 18, UIStyle.COLOR_VIOLET)
@@ -133,6 +143,7 @@ func _build_content() -> void:
 	_fps_button.custom_minimum_size = Vector2(320, 48)
 	_fps_button.add_theme_font_size_override("font_size", 20)
 	_fps_button.item_selected.connect(_on_fps_selected)
+	_make_option_tap_only(_fps_button)
 	_content.add_child(_fps_button)
 
 	_controls_header = UIStyle.make_section_header("CONTROLS")
@@ -147,6 +158,7 @@ func _build_content() -> void:
 	_handedness_button.custom_minimum_size = Vector2(320, 48)
 	_handedness_button.add_theme_font_size_override("font_size", 20)
 	_handedness_button.item_selected.connect(_on_handedness_selected)
+	_make_option_tap_only(_handedness_button)
 	_content.add_child(_handedness_button)
 
 	_sensitivity_header = UIStyle.make_label("CONTROL SENSITIVITY  •  1.00x", 18, UIStyle.COLOR_VIOLET)
@@ -168,6 +180,7 @@ func _build_content() -> void:
 	_language_button.custom_minimum_size = Vector2(320, 48)
 	_language_button.add_theme_font_size_override("font_size", 20)
 	_language_button.item_selected.connect(_on_language_selected)
+	_make_option_tap_only(_language_button)
 	_content.add_child(_language_button)
 
 	_data_header = UIStyle.make_section_header("DATA")
@@ -179,7 +192,7 @@ func _build_content() -> void:
 	_reset_button = UIStyle.make_button("RESET SAVE DATA", 18, UIStyle.COLOR_DANGER, Vector2(300, 50))
 	_reset_button.pressed.connect(_on_reset_pressed)
 	_content.add_child(_reset_button)
-	_note_label = UIStyle.make_label("Note: settings are saved to the save file as soon as you change them.", 14, UIStyle.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER, true)
+	_note_label = UIStyle.make_label("Note: settings auto-save as you change them. Tap SAVE (top right) to confirm.", 14, UIStyle.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER, true)
 	_content.add_child(_note_label)
 
 
@@ -326,6 +339,60 @@ func reset_settings() -> void:
 
 
 # ------------------------------------------------------------ handlers
+
+## Save-button tap (Ben's call, 2026-12-09): settings already auto-save
+## on change, so SAVE is a confirmation — show it in the bottom note
+## for a moment, then restore the auto-save text.
+func _on_save_pressed() -> void:
+	_note_label.text = "✓ Settings saved."
+	get_tree().create_timer(2.0).timeout.connect(_restore_note_text)
+
+
+func _restore_note_text() -> void:
+	if is_instance_valid(_note_label):
+		_note_label.text = Localization.translate("settings_note", GameManager.language)
+
+
+## Tap-only OptionButtons (Ben's call, 2026-12-09): on a phone, a
+## touch-drag that scrolls the settings list starts on an OptionButton
+## (graphics quality, frame rate, ...) and the drag opens its popup and
+## picks whatever item the finger lands on — quality/fps jump without a
+## deliberate tap. This makes an OptionButton ignore drags: if the
+## finger moves more than the scroll deadzone (12 px) after pressing,
+## the popup is hidden and nothing is selected. A clean tap (press +
+## release, no drag) still opens the popup normally, and the smoke test
+## (which calls the handlers directly) is unaffected.
+func _make_option_tap_only(button: OptionButton) -> void:
+	button.gui_input.connect(_on_option_gui_input.bind(button))
+
+
+func _on_option_gui_input(event: InputEvent, button: OptionButton) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_opt_press_pos = event.position
+			_opt_dragging = false
+		elif _opt_dragging:
+			_opt_dragging = false
+	elif event is InputEventScreenDrag:
+		if event.position.distance_to(_opt_press_pos) > 12.0:
+			_opt_dragging = true
+			_hide_option_popup(button)
+	elif event is InputEventMouseButton:
+		if event.pressed:
+			_opt_press_pos = event.position
+			_opt_dragging = false
+		elif _opt_dragging:
+			_opt_dragging = false
+	elif event is InputEventMouseMotion:
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and event.position.distance_to(_opt_press_pos) > 12.0:
+			_opt_dragging = true
+			_hide_option_popup(button)
+
+
+func _hide_option_popup(button: OptionButton) -> void:
+	var popup := button.get_popup()
+	if popup != null and popup.visible:
+		popup.hide()
 
 func _on_quality_selected(index: int) -> void:
 	var quality := GameManager.GraphicsQuality.HIGH

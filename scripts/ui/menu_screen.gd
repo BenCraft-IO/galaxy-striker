@@ -44,6 +44,11 @@ const FLING_MAX_SPEED := 4000.0
 var ui: UIManager = null
 var screen_title: String = ""
 var show_back_button: bool = true
+## Settings save button (Ben's call, 2026-12-09): when true, the header's
+## right-hand spacer becomes a SAVE button (top-right, opposite the
+## upper-left Back button) that calls _on_save_pressed() — a
+## confirmation tap, since settings already auto-save on change.
+var show_save_button: bool = false
 ## UI workstream: dim alpha (main menu + splash use a light dim so the
 ## animated starfield shows through instead of a flat background) and
 ## wide_panel (hangar / ship / level screens get a wider cap on wide
@@ -57,6 +62,7 @@ var localized_title_key: String = ""
 
 var _content: VBoxContainer
 var _back_button: Button
+var _save_button: Button
 var _panel: PanelContainer
 var _center: CenterContainer
 var _panel_box: VBoxContainer
@@ -114,7 +120,14 @@ func _ready() -> void:
 		_title_label = UIStyle.make_title(screen_title, UIStyle.FONT_HEADING, UIStyle.COLOR_VIOLET)
 		_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_header.add_child(_title_label)
-		if show_back_button:
+		if show_save_button:
+			# SAVE sits top-right, opposite the upper-left Back button
+			# (Ben's call, 2026-12-09) — a confirmation tap for the
+			# auto-save. Text only, same size/style as BACK, no sprite.
+			_save_button = UIStyle.make_button("SAVE", 20, UIStyle.COLOR_GOOD, BACK_BUTTON_MIN_SIZE)
+			_save_button.pressed.connect(_on_save_pressed)
+			_header.add_child(_save_button)
+		elif show_back_button:
 			# Same-size spacer on the right so the title stays
 			# visually centred in the panel.
 			var spacer := Control.new()
@@ -259,6 +272,12 @@ func _build_content() -> void:
 ## Fixed-footer builder: subclasses with has_footer == true fill
 ## _footer here (it exists by the time this runs).
 func _build_footer() -> void:
+	pass
+
+
+## Save-button tap (Settings only — see show_save_button). Base version
+## does nothing; SettingsScreen overrides it to confirm the save.
+func _on_save_pressed() -> void:
 	pass
 
 

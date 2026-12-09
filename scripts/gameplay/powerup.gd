@@ -83,7 +83,7 @@ const SHIELD_DURATION: float = 8.0
 ## looked broken.
 const MAGNET_RADIUS: float = 2000.0
 const MAGNET_PULL_SPEED: float = 420.0
-const COIN_VALUE: int = 50
+const COIN_VALUE: int = 100
 const GEM_XP: int = 100
 const STAR_SCORE: int = 250
 const FULL_LIFE_SCORE: int = 100

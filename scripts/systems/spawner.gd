@@ -269,11 +269,18 @@ func spawn_formation(kind: String, type: String = "") -> Array[EnemyBase]:
 ## respects MAX_ACTIVE_ENEMIES (the pool of live enemies never grows
 ## past the cap). The drones are tracked in _active_enemies, so the
 ## wave only clears once they are killed or escape.
-func spawn_drones_at(count: int, centre: Vector2) -> Array[EnemyBase]:
+## When boss_id is given, the drones wear that boss's own mini sprites
+## (assets/enemies/bosses/<id>_mini_N.png, Ben's sheet, 2026-12-09) —
+## the little planes under each boss on the sheet — cycling through the
+## boss's minis. Otherwise they are the generic red drone.
+func spawn_drones_at(count: int, centre: Vector2, boss_id: String = "") -> Array[EnemyBase]:
 	var spawned: Array[EnemyBase] = []
 	if _spawn_parent == null:
 		return spawned
 	var rect := ViewportUtil.visible_world_rect(_spawn_parent.get_viewport())
+	var minis: Array[String] = []
+	if boss_id != "":
+		minis = boss_mini_paths(boss_id)
 	for i in count:
 		if _active_enemies.size() >= MAX_ACTIVE_ENEMIES:
 			break
@@ -281,16 +288,36 @@ func spawn_drones_at(count: int, centre: Vector2) -> Array[EnemyBase]:
 		var pos := centre + Vector2(cos(angle), sin(angle)) * 70.0
 		pos.x = clampf(pos.x, rect.position.x + 40.0, rect.end.x - 40.0)
 		pos.y = clampf(pos.y, rect.position.y + 30.0, rect.end.y - 200.0)
-		var enemy := _spawn_extra_enemy("drone", pos)
+		var tex := str(minis[i % minis.size()]) if not minis.is_empty() else ""
+		var enemy := _spawn_extra_enemy("drone", pos, tex)
 		if enemy != null:
 			spawned.append(enemy)
 	return spawned
 
 
 ## Boss escort: 2 + (boss_index % 3) drones around the boss entry
-## point, spawned once at boss entry (not continuously).
-func spawn_boss_escort(boss_index: int, centre: Vector2) -> Array[EnemyBase]:
-	return spawn_drones_at(2 + (boss_index % 3), centre)
+## point, spawned once at boss entry (not continuously). They wear
+## the boss's own mini sprites (see spawn_drones_at).
+func spawn_boss_escort(boss_id: String, boss_index: int, centre: Vector2) -> Array[EnemyBase]:
+	return spawn_drones_at(2 + (boss_index % 3), centre, boss_id)
+
+
+## The mini-sprite paths for a boss (Ben's sheet): the little planes
+## shown under each boss, res://assets/enemies/bosses/<id>_mini_N.png.
+## Returns only the files that actually exist (classic has 4, omega
+## has 2, voidlord has 5, ...), so a boss with no minis yields [] and
+## its escorts fall back to the generic drone.
+static func boss_mini_paths(boss_id: String) -> Array[String]:
+	var paths: Array[String] = []
+	if boss_id.strip_edges() == "":
+		return paths
+	for n in range(1, 9):
+		var path := "res://assets/enemies/bosses/%s_mini_%d.png" % [boss_id, n]
+		if FileAccess.file_exists(path):
+			paths.append(path)
+		else:
+			break
+	return paths
 
 
 func _start_wave(new_wave: int) -> void:
@@ -402,11 +429,19 @@ func _spawn_enemy_at(type: String, pos: Vector2) -> EnemyBase:
 ## Extra spawn (boss summons, escorts, carrier launches): same
 ## scaling and wiring as _spawn_enemy_at, but does NOT spend wave
 ## budget — these enemies are on top of the wave.
-func _spawn_extra_enemy(type: String, pos: Vector2) -> EnemyBase:
+## texture_path (optional): swap the ShipSprite texture before
+## add_child, so EnemyBase._ready() fits the collision to the new
+## sprite. Used for boss minis (spawn_drones_at with a boss_id).
+func _spawn_extra_enemy(type: String, pos: Vector2, texture_path: String = "") -> EnemyBase:
 	var scene: PackedScene = _scenes.get(type, null)
 	if scene == null:
 		return null
 	var enemy := scene.instantiate() as EnemyBase
+	if texture_path != "":
+		var sprite := enemy.get_node_or_null("Visual/ShipSprite") as Sprite2D
+		var tex := load(texture_path) as Texture2D
+		if sprite != null and tex != null:
+			sprite.texture = tex
 	var hp_mult := GameManager.get_enemy_hp_multiplier() * (1.0 + WAVE_HP_SCALE_PER_WAVE * float(_wave - 1))
 	var speed_mult := 1.0 + WAVE_SPEED_SCALE_PER_WAVE * minf(float(_wave - 1), WAVE_SPEED_SCALE_CAP)
 	enemy.max_hp = maxi(1, int(round(enemy.max_hp * hp_mult)))

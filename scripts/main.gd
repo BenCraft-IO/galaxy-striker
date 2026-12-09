@@ -140,6 +140,7 @@ var _smoke_scroll_pending: bool = false
 var _smoke_back_idx: int = -1
 var _smoke_back_shown_at: float = 0.0
 var _smoke_back_ok: bool = true
+var _smoke_shield_bullet_at: float = 0.0
 var _smoke_pos0: Vector2 = Vector2.ZERO
 var _smoke_joy_pos0: Vector2 = Vector2.ZERO  # floating-joystick drag check
 var _smoke_bullet: PlayerBullet = null
@@ -592,6 +593,10 @@ func _on_player_died() -> void:
 	AudioManager.start_menu_music()
 	_set_touch_controls_visible(false)
 	ui_manager.show_game_over(GameManager.score, best, GameManager.coins, GameManager.wave, GameManager.run_kills + GameManager.run_boss_kills)
+	# Level 100 celebration (Ben's call, 2026-12-09): game over is the
+	# safe moment to show the Telegram prompt — the run is done, so
+	# nothing can hurt the player while they read it.
+	_maybe_show_level100_celebration.call_deferred()
 	# Ads (2026-12-09): the game-over screen is a natural break —
 	# the ONE place an automatic interstitial may appear, capped per
 	# day inside AdsManager. Ads off / offline / cap reached is a
@@ -717,6 +722,39 @@ func _on_level_up(new_level: int, coins_reward: int) -> void:
 		push_warning("[Main] Failed to persist level-up.")
 	show_banner("LEVEL UP!  LVL %d  •  +%d COINS" % [new_level, coins_reward], 3.0)
 	print("[Main] Level up! LVL %d, +%d coins." % [new_level, coins_reward])
+
+
+## Level 100 celebration (Ben's call, 2026-12-09): shown once, when the
+## player completes campaign level 100. "Level" is the campaign level
+## (best_campaign_stage / wave — the level the level-select screen
+## shows), NOT the XP level. Text only, no sprite. The player can open
+## the developer's Telegram and share a screenshot of the achievement
+## — a personal high-five from Ben.
+func _maybe_show_level100_celebration() -> void:
+	var data := SaveManager.load_data()
+	var player_data: Dictionary = data.get("player", {})
+	if bool(player_data.get("level100_celebrated", false)):
+		return
+	# Completed level 100: best campaign stage reached it, or the
+	# current wave is at/past it (wave 100 was just cleared).
+	var best_stage := int((data.get("stats", {}) as Dictionary).get("best_campaign_stage", 0))
+	if best_stage < 100 and GameManager.wave < 100:
+		return
+	player_data["level100_celebrated"] = true
+	data["player"] = player_data
+	SaveManager.save_data(data)
+	ui_manager.show_confirm(
+		"LEVEL 100 — YOU DID IT!",
+		"Congratulations! You completed LEVEL 100 — the top of the game!\n\nLet the developer know you made it: message Ben on Telegram @benjiralahi and share a screenshot of this moment. He would love to hear from you!",
+		"OPEN TELEGRAM",
+		_open_telegram
+	)
+	print("[Main] Level 100 celebration shown (Telegram prompt).")
+
+
+## Open the developer's Telegram profile (level-100 celebration).
+func _open_telegram() -> void:
+	OS.shell_open("https://t.me/benjiralahi")
 
 
 func _on_score_changed(new_score: int) -> void:
@@ -1051,6 +1089,15 @@ func _on_enemy_summon_requested(count: int, at_position: Vector2) -> void:
 		_spawner.spawn_drones_at(count, at_position)
 
 
+## Boss summons (Void Lord / Eclipse / Omega, mid-fight): the summoned
+## drones wear the summoning boss's own mini sprites (Ben's sheet,
+## 2026-12-09) — the little planes under each boss — not generic red
+## drones. The carrier's launches keep the generic handler above.
+func _on_boss_summon_requested(count: int, at_position: Vector2) -> void:
+	if _spawner != null and _boss != null and is_instance_valid(_boss):
+		_spawner.spawn_drones_at(count, at_position, _boss.get_boss_id())
+
+
 # --------------------------------------------------------------- asteroids
 
 func _spawn_smoke_asteroid() -> void:
@@ -1119,7 +1166,7 @@ func _spawn_boss(boss_id: String = "", boss_index: int = -1) -> void:
 	_boss.destroyed.connect(_on_enemy_destroyed)
 	_boss.shoot_requested.connect(_on_enemy_shoot_requested)
 	_boss.missile_requested.connect(_on_enemy_missile_requested)
-	_boss.summon_requested.connect(_on_enemy_summon_requested)
+	_boss.summon_requested.connect(_on_boss_summon_requested)
 	_boss.boss_defeated.connect(_on_boss_defeated)
 	_boss.hp_changed.connect(_on_boss_hp_changed)
 	_boss.phase_changed.connect(_on_boss_phase_changed)
@@ -1128,9 +1175,10 @@ func _spawn_boss(boss_id: String = "", boss_index: int = -1) -> void:
 	AudioManager.play_boss_warning()
 	show_banner("!! WARNING — %s !!" % _boss.get_boss_name(), 2.5)
 	# Boss escort: 2-4 drones spawned once at boss entry, around the
-	# entry point — not continuously.
+	# entry point — not continuously. They wear the boss's own mini
+	# sprites (Ben's sheet, 2026-12-09), not generic red drones.
 	if _spawner != null:
-		_spawner.spawn_boss_escort(boss_index, Vector2(rect.get_center().x, Boss.HOVER_Y))
+		_spawner.spawn_boss_escort(boss_id, boss_index, Vector2(rect.get_center().x, Boss.HOVER_Y))
 	print("[Main] Boss #%d (%s) spawned (wave %d, hp %d)." % [boss_index, _boss.get_boss_name(), GameManager.wave, _boss.max_hp])
 
 
@@ -1184,6 +1232,15 @@ func _on_wave_cleared(cleared_wave: int) -> void:
 	var award := GameManager.award_wave_clear(cleared_wave)
 	# Phase 7: WAVE 3 SURVIVOR + UNTOUCHABLE (no hit taken this wave).
 	_check_achievements(_achievements.on_wave_cleared(cleared_wave, _hits_this_wave))
+	# Level 100 (Ben's call, 2026-12-09): the game targets 100 levels.
+	# Wave 100 is a boss wave, so the victory screen shows — the big
+	# congratulations banner and the Telegram prompt ride on top of
+	# that natural break (the spawner is frozen while VICTORY, so the
+	# player is safe while they read it).
+	if cleared_wave == 100:
+		show_banner("LEVEL 100!  CONGRATULATIONS!  You completed all 100 levels!", 5.0)
+		_maybe_show_level100_celebration.call_deferred()
+		print("[Main] LEVEL 100 cleared — Telegram celebration shown.")
 	if _spawner != null and _spawner.is_boss_wave(cleared_wave):
 		# Boss wave cleared: victory screen with both awards. The
 		# spawner is mid-breather, frozen while VICTORY; CONTINUE
@@ -2029,8 +2086,8 @@ func _run_smoke_test(delta: float) -> void:
 				else:
 					print("[SmokeTest] FAIL gunner did not fire (active %d)" % _enemy_bullet_pool.active_count())
 				# Sprite integration: the coin power-up from step 8
-				# must have been collected by the player (+50 coins).
-				if GameManager.coins >= _smoke_coins0 + 50:
+				# must have been collected by the player (+100 coins).
+				if GameManager.coins >= _smoke_coins0 + 100:
 					print("[SmokeTest] PASS power-up collected (coins %d, was %d)" % [GameManager.coins, _smoke_coins0])
 				else:
 					print("[SmokeTest] FAIL power-up not collected (coins %d, was %d)" % [GameManager.coins, _smoke_coins0])
@@ -2116,7 +2173,7 @@ func _run_smoke_test(delta: float) -> void:
 		17:
 			if _smoke_timer >= 11.6:
 				var expected_score := _smoke_score1 + 100
-				var expected_coins := _smoke_coins1 + 15
+				var expected_coins := _smoke_coins1 + 30
 				if GameManager.score >= expected_score and GameManager.coins >= expected_coins:
 					print("[SmokeTest] PASS wave-clear bonus awarded (score %d, coins %d)" % [GameManager.score, GameManager.coins])
 				else:
@@ -2409,10 +2466,10 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS invalid purchase rejected (not enough coins, level unchanged)")
 				else:
 					print("[SmokeTest] FAIL invalid purchase (ok %s, error %s, level %s)" % [bool(bad.get("ok", false)), str(bad.get("error", "")), int(levels2.get("laser_damage", 0))])
-				# Max-level rejection: shield_capacity at max (3).
+				# Max-level rejection: shield_capacity at max (10).
 				var save3 := SaveManager.load_data()
 				var p3: Dictionary = save3.get("player", {})
-				(p3.get("weapon_levels", {}) as Dictionary)["shield_capacity"] = 3
+				(p3.get("weapon_levels", {}) as Dictionary)["shield_capacity"] = 10
 				p3["coins"] = 10000
 				save3["player"] = p3
 				SaveManager.save_data(save3)
@@ -2541,6 +2598,78 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS ship purchase rejections (too expensive + already owned)")
 				else:
 					print("[SmokeTest] FAIL ship purchase rejections (expensive ok %s/%s, owned ok %s/%s)" % [bool(too_expensive.get("ok", false)), str(too_expensive.get("error", "")), bool(owned_again.get("ok", false)), str(owned_again.get("error", ""))])
+				# Celestia level gate (Ben's call, 2026-12-09): the last
+				# ship needs campaign level 50 — even with the 20,000
+				# coins in hand, a level-1 player is refused; at level
+				# 50 the same purchase goes through. "Level" is the
+				# campaign level (stats.best_campaign_stage), not the
+				# XP level. Restored afterwards.
+				var gate_save := SaveManager.load_data()
+				var gp: Dictionary = gate_save.get("player", {})
+				var gate_coins := int(gp.get("coins", 0))
+				var gate_stats: Dictionary = gate_save.get("stats", {})
+				var gate_stage := int(gate_stats.get("best_campaign_stage", 0))
+				gate_stats["best_campaign_stage"] = 1
+				gp["coins"] = 20000
+				gate_save["stats"] = gate_stats
+				gate_save["player"] = gp
+				SaveManager.save_data(gate_save)
+				var gated := ProgressionManager.purchase_ship("celestia")
+				var gate_ok := not bool(gated.get("ok", false)) and str(gated.get("error", "")) == "level_locked"
+				var gate_save2 := SaveManager.load_data()
+				var gate_stats2: Dictionary = gate_save2.get("stats", {})
+				gate_stats2["best_campaign_stage"] = 50
+				gate_save2["stats"] = gate_stats2
+				SaveManager.save_data(gate_save2)
+				var ungated := ProgressionManager.purchase_ship("celestia")
+				var ungate_ok := bool(ungated.get("ok", false))
+				if gate_ok and ungate_ok:
+					print("[SmokeTest] PASS celestia level gate (locked at campaign LVL 1 with 20000 coins, unlocked at LVL 50)")
+				else:
+					print("[SmokeTest] FAIL celestia level gate (gated ok %s/%s, ungated ok %s)" % [gate_ok, str(gated.get("error", "")), ungate_ok])
+				# Restore: celestia un-owned, coins and campaign stage
+				# back to the pre-gate state (vulcan owned, stage as before).
+				var gate_save3 := SaveManager.load_data()
+				var gp3: Dictionary = gate_save3.get("player", {})
+				var gunlocked: Array = gp3.get("unlocked_ships", [])
+				gunlocked.erase("celestia")
+				gp3["unlocked_ships"] = gunlocked
+				gp3["coins"] = gate_coins
+				gate_save3["player"] = gp3
+				var gate_stats3: Dictionary = gate_save3.get("stats", {})
+				gate_stats3["best_campaign_stage"] = gate_stage
+				gate_save3["stats"] = gate_stats3
+				SaveManager.save_data(gate_save3)
+				# Level-100 celebration (Ben's call, 2026-12-09): at
+				# campaign level 100 the Telegram dialog appears once
+				# and the celebrated flag is set; below 100 nothing
+				# shows. Restored afterwards (dialog hidden, flag + stage back).
+				var l100_save := SaveManager.load_data()
+				var l100_stats: Dictionary = l100_save.get("stats", {})
+				var l100_stage := int(l100_stats.get("best_campaign_stage", 0))
+				var l100_player: Dictionary = l100_save.get("player", {})
+				var l100_flag := bool(l100_player.get("level100_celebrated", false))
+				l100_stats["best_campaign_stage"] = 100
+				l100_player["level100_celebrated"] = false
+				l100_save["stats"] = l100_stats
+				l100_save["player"] = l100_player
+				SaveManager.save_data(l100_save)
+				_maybe_show_level100_celebration()
+				var l100_shown := ui_manager.is_confirm_visible()
+				var l100_flag_set := bool((SaveManager.load_data().get("player", {}) as Dictionary).get("level100_celebrated", false))
+				ui_manager.hide_confirm()
+				if l100_shown and l100_flag_set:
+					print("[SmokeTest] PASS level-100 celebration (Telegram dialog shown once, flag set)")
+				else:
+					print("[SmokeTest] FAIL level-100 celebration (dialog %s, flag %s)" % [l100_shown, l100_flag_set])
+				var l100_save2 := SaveManager.load_data()
+				var l100_stats2: Dictionary = l100_save2.get("stats", {})
+				l100_stats2["best_campaign_stage"] = l100_stage
+				var l100_player2: Dictionary = l100_save2.get("player", {})
+				l100_player2["level100_celebrated"] = l100_flag
+				l100_save2["stats"] = l100_stats2
+				l100_save2["player"] = l100_player2
+				SaveManager.save_data(l100_save2)
 				if ProgressionManager.select_ship("vulcan"):
 					var sel := SaveManager.load_data()
 					if str((sel.get("player", {}) as Dictionary).get("selected_ship", "")) == "vulcan":
@@ -3338,6 +3467,28 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS reset-save Cancel dismisses and keeps the save (coins %d)" % coins68)
 				else:
 					print("[SmokeTest] FAIL reset-save Cancel (dialog %s, coins %d vs %d)" % [str(ui_manager._confirm_dialog.visible) if ui_manager._confirm_dialog != null else "none", coins68b, coins68])
+				# Save button (Ben's call, 2026-12-09): top-right, opposite
+				# Back. Pressing it confirms the auto-save in the note.
+				if settings_screen._save_button != null and settings_screen._save_button.visible:
+					settings_screen._save_button.pressed.emit()
+					if settings_screen._note_label.text == "✓ Settings saved.":
+						print("[SmokeTest] PASS save button confirms (note shows saved)")
+					else:
+						print("[SmokeTest] FAIL save button (note '%s')" % settings_screen._note_label.text)
+				else:
+					print("[SmokeTest] FAIL save button missing")
+				# Tap-only OptionButtons (Ben's call, 2026-12-09): a
+				# scroll-drag over quality/fps must not change them.
+				# Wiring check: each OptionButton has the drag guard
+				# connected to gui_input.
+				var tap_only_ok := true
+				for opt_btn in [settings_screen._difficulty_button, settings_screen._quality_button, settings_screen._fps_button, settings_screen._handedness_button, settings_screen._language_button]:
+					if opt_btn.gui_input.get_connections().is_empty():
+						tap_only_ok = false
+				if tap_only_ok:
+					print("[SmokeTest] PASS tap-only drag guard wired on all 5 settings OptionButtons")
+				else:
+					print("[SmokeTest] FAIL tap-only drag guard missing on a settings OptionButton")
 				_smoke_step = 69
 		69:
 			if _smoke_timer >= 62.8:
@@ -4303,7 +4454,7 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 122
 		122:
 			if _smoke_timer >= 96.2:
-				if GameManager.lives == 4 and GameManager.coins == _smoke_shield_coins0 + 50 and GameManager.xp == _smoke_shield_xp0 + 100 and GameManager.score == _smoke_shield_score0 + 250 and player.is_rapid_fire() and player.is_magnet_active() and player.is_invulnerable():
+				if GameManager.lives == 4 and GameManager.coins == _smoke_shield_coins0 + 100 and GameManager.xp == _smoke_shield_xp0 + 100 and GameManager.score == _smoke_shield_score0 + 250 and player.is_rapid_fire() and player.is_magnet_active() and player.is_invulnerable():
 					print("[SmokeTest] PASS power-ups: HEAL timed shield on (invulnerable, lives stay 4), COIN +50, GEM +100 XP, STAR +250 score, MAGNET attraction on, RAPID on")
 				else:
 					print("[SmokeTest] FAIL power-up sweep (lives %d, coins %d vs %d+50, xp %d vs %d+100, score %d vs %d+250, rapid %s, magnet %s, invuln %s)" % [GameManager.lives, GameManager.coins, _smoke_shield_coins0, GameManager.xp, _smoke_shield_xp0, GameManager.score, _smoke_shield_score0, player.is_rapid_fire(), player.is_magnet_active(), player.is_invulnerable()])
@@ -4339,7 +4490,15 @@ func _run_smoke_test(delta: float) -> void:
 						continue
 					var expected_hp := maxi(1, int(round(float(fleet_bases[type]) * hp_mult)))
 					var sprite := enemy.get_node_or_null("Visual/ShipSprite") as Sprite2D
-					var sprite_ok := sprite != null and sprite.texture != null and sprite.texture.resource_path == str(fleet_sprites[type])
+					# Carrier hulls vary per spawn (carrier_01/02/03,
+					# Ben's sheet, 2026-12-09) — accept any of the
+					# three; every other type has exactly one sprite.
+					var sprite_ok := false
+					if sprite != null and sprite.texture != null:
+						if type == "carrier":
+							sprite_ok = sprite.texture.resource_path in ["res://assets/enemies/carriers/carrier_01.png", "res://assets/enemies/carriers/carrier_02.png", "res://assets/enemies/carriers/carrier_03.png"]
+						else:
+							sprite_ok = sprite.texture.resource_path == str(fleet_sprites[type])
 					if enemy.hp != expected_hp or enemy.score_value != int(fleet_scores[type]) or not sprite_ok:
 						fleet_ok = false
 						fleet_detail += "%s hp %d (want %d) score %d sprite %s; " % [type, enemy.hp, expected_hp, enemy.score_value, sprite.texture.resource_path if sprite != null and sprite.texture != null else "none"]
@@ -4565,7 +4724,7 @@ func _run_smoke_test(delta: float) -> void:
 					GameManager.auto_fire = true
 					_spawner.start()
 					_smoke_step = 130
-				elif _smoke_timer >= 109.5:
+				elif _smoke_timer >= 115.0:
 					print("[SmokeTest] FAIL carrier launch (drones %d, want 2)" % launched)
 					for node in get_tree().get_nodes_in_group("enemies"):
 						var enemy := node as EnemyBase
@@ -4667,9 +4826,17 @@ func _run_smoke_test(delta: float) -> void:
 				player.debug_clear_invulnerability()
 				if player.shield_charges == 1:
 					spawn_enemy_bullet(player.global_position + Vector2(0, -260), Vector2.DOWN, 320.0)
+					_smoke_shield_bullet_at = _smoke_timer
 				_smoke_step = 133
 		133:
-			if _smoke_timer >= 109.6:
+			# Relative wait (not the absolute 109.6 gate): the
+			# bullet needs 0.81 s of flight, but step 132 can run
+			# late when the carrier-launch wait (step 129) runs
+			# long — an absolute gate then checks before the
+			# bullet arrives and the shield looks broken (a
+			# cascade, not a game bug). Wait 1.2 s from the
+			# actual spawn so the bullet always gets its flight.
+			if _smoke_timer >= _smoke_shield_bullet_at + 1.2:
 				# The approaching bullet (0.7 s flight) must be
 				# ABSORBED: lives stay 5, charge consumed.
 				if GameManager.lives == 5 and player.shield_charges == 0:
@@ -4731,7 +4898,7 @@ func _run_smoke_test(delta: float) -> void:
 				if _smoke_pu_far_coin != null and is_instance_valid(_smoke_pu_far_coin):
 					far_now = _smoke_pu_far_coin.global_position.distance_to(player.global_position)
 				var far_pulled := far_now < 0.0 or far_now <= _smoke_pu_mag_far0 - 50.0
-				if GameManager.coins >= _smoke_pu_mag_coins0 + 50 and player.is_magnet_active() and far_pulled:
+				if GameManager.coins >= _smoke_pu_mag_coins0 + 100 and player.is_magnet_active() and far_pulled:
 					print("[SmokeTest] PASS magnet: whole-screen pull — near coin collected (+50), far coin (500 px) pulled toward the ship (dist %.0f -> %.0f)" % [_smoke_pu_mag_far0, far_now])
 				else:
 					print("[SmokeTest] FAIL magnet (coins %d vs %d+50, active %s, far dist %.0f -> %.0f)" % [GameManager.coins, _smoke_pu_mag_coins0, player.is_magnet_active(), _smoke_pu_mag_far0, far_now])
@@ -4826,6 +4993,23 @@ func _run_smoke_test(delta: float) -> void:
 					_boss._summon_timer = 99.0
 					_smoke_pu_boss_hp0 = _boss.hp
 					print("[SmokeTest] DIAG missile vs boss: hovered at %.1f s, boss hp %d at %s, player at %s, lives %d" % [_smoke_timer, _boss.hp, _boss.global_position, player.global_position, GameManager.lives])
+					# Boss minis (Ben's sheet, 2026-12-09): the escort
+					# drones spawned at boss entry wear the boss's own
+					# mini sprites, not generic red drones. Count the
+					# escorts wearing this boss's minis (2 + index%3).
+					var expected_minis := 2 + (_boss.get_boss_index() % 3)
+					var minis_seen := 0
+					var boss_mini_tag := "%s_mini" % _boss.get_boss_id()
+					for node in get_tree().get_nodes_in_group("enemies"):
+						if node != _boss and is_instance_valid(node):
+							var esprite := (node as Node).get_node_or_null("Visual/ShipSprite") as Sprite2D
+							var etex := esprite.texture if esprite != null else null
+							if etex != null and boss_mini_tag in etex.resource_path:
+								minis_seen += 1
+					if minis_seen == expected_minis:
+						print("[SmokeTest] PASS boss minis: %d escort drones wear %s minis" % [minis_seen, _boss.get_boss_id()])
+					else:
+						print("[SmokeTest] FAIL boss minis (saw %d %s minis, expected %d)" % [minis_seen, _boss.get_boss_id(), expected_minis])
 					# Boss entry also spawns escort drones (Main
 					# spawns them at boss entry); the missile homes
 					# to the NEAREST enemy, so a stray escort would

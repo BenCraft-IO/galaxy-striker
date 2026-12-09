@@ -15,8 +15,27 @@ const LAUNCH_COUNT: int = 2
 ## down to the player's row (2026-12-09 fix — it was parking next
 ## to the player ship at the bottom of the screen).
 const HOVER_Y: float = 300.0
+## Carrier hull variants (Ben's sheet, 2026-12-09): the sheet has
+## three carrier hulls but the game only used carrier_01. Vary the
+## hull per spawn (cosmetic only — same HP/speed/behaviour, same
+## launches). Set before super._ready() so the collision fits the
+## chosen sprite. The smoke fleet test accepts any of the three.
+const CARRIER_SPRITES: Array[String] = [
+	"res://assets/enemies/carriers/carrier_01.png",
+	"res://assets/enemies/carriers/carrier_02.png",
+	"res://assets/enemies/carriers/carrier_03.png",
+]
 
 var _launch_timer: float = FIRST_LAUNCH_DELAY
+
+
+func _ready() -> void:
+	var sprite := get_node_or_null("Visual/ShipSprite") as Sprite2D
+	if sprite != null:
+		var tex := load(CARRIER_SPRITES[randi() % CARRIER_SPRITES.size()]) as Texture2D
+		if tex != null:
+			sprite.texture = tex
+	super._ready()
 
 
 func _move(delta: float) -> void:

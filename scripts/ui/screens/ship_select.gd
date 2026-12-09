@@ -85,8 +85,24 @@ func _build_cards() -> void:
 				box.add_child(select_button)
 		else:
 			var cost := int(ship.get("cost", 0))
+			# Level gate (Celestia, min_level 50 — Ben's call, 2026-12-09):
+			# the last ship stays locked until the player reaches campaign
+			# level 50, even with the coins in hand. "Level" is the
+			# campaign level (stats.best_campaign_stage), the same level
+			# the level-select screen shows — not the XP level. The BUY
+			# button and the ads-unlock button are both unusable until then.
+			var min_level := int(ship.get("min_level", 0))
+			var campaign_level := int((save.get("stats", {}) as Dictionary).get("best_campaign_stage", 0))
+			var level_locked := min_level > 0 and campaign_level < min_level
+			if level_locked:
+				# Wrapped (not a single long line): an unwrapped
+				# label forces its card wider than the grid column,
+				# squeezing the other column's cards (smoke caught
+				# this — cards_ok false). Wrapping keeps the card
+				# at the grid width.
+				box.add_child(UIStyle.make_label("REQUIRES LEVEL %d  •  YOU ARE LEVEL %d" % [min_level, campaign_level], 15, UIStyle.COLOR_DANGER, HORIZONTAL_ALIGNMENT_CENTER, true))
 			var buy_button := UIStyle.make_button("BUY  •  %d COINS" % cost, 18, UIStyle.COLOR_AMBER, Vector2(200, 48))
-			buy_button.disabled = coins < cost
+			buy_button.disabled = coins < cost or level_locked
 			buy_button.pressed.connect(_on_buy_ship.bind(id))
 			box.add_child(buy_button)
 			# Ads unlock (2026-12-09, final design): watch ads INSTEAD
@@ -96,7 +112,8 @@ func _build_cards() -> void:
 			# (remote switch ON + online + network ready); when ads
 			# are off the BUY button above is the only path, and the
 			# card looks exactly as it did before this change.
-			if AdsManager.can_show_rewarded():
+			# A level-locked ship cannot be unlocked by ads either.
+			if AdsManager.can_show_rewarded() and not level_locked:
 				var needed := AdsManager.ads_needed_for_cost(cost)
 				var remaining := AdsManager.ads_remaining_for_unlock("ship", id, cost)
 				var ads_button := UIStyle.make_button("UNLOCK WITH ADS  •  %d LEFT" % remaining, 18, UIStyle.COLOR_CYAN, Vector2(200, 48))
@@ -115,10 +132,16 @@ func _on_buy_ship(ship_id: String) -> void:
 		ui.reload_save_data()
 		_build_cards.call_deferred()
 		_refresh_coins_label()
+		# Big congratulations for the last ship (Ben's call, 2026-12-09):
+		# Celestia is the level-50 goal — celebrate it properly.
+		if ship_id == "celestia":
+			_celebrate_celestia.call_deferred()
 	else:
 		match str(result.get("error", "")):
 			"not_enough_coins":
 				_status_label.text = "Not enough coins for that ship."
+			"level_locked":
+				_status_label.text = "Reach level %d to unlock this ship." % ProgressionManager.get_ship_min_level(ship_id)
 			"already_owned":
 				_status_label.text = "You already own that ship."
 			"save_failed":
@@ -128,6 +151,19 @@ func _on_buy_ship(ship_id: String) -> void:
 		_status_label.add_theme_color_override("font_color", UIStyle.COLOR_DANGER)
 		_build_cards.call_deferred()
 		_refresh_coins_label()
+
+
+## Celestia congratulations (Ben's call, 2026-12-09): the player fought
+## to level 50 and saved 20,000 coins for the last ship — a big
+## congratulations, text only, no sprite. Reuses the generic confirm
+## dialog; the button just closes it.
+func _celebrate_celestia() -> void:
+	ui.show_confirm(
+		"CELESTIA IS YOURS!",
+		"Congratulations, pilot! You reached level 50 and saved 20,000 coins — the ultimate ship, CELESTIA, is finally yours.\n\nYou completed the fleet. More ships are coming in future updates — keep flying!",
+		"LET'S FLY!",
+		Callable()
+	)
 
 
 ## One rewarded ad toward unlocking this ship (AdsManager grants the
@@ -148,6 +184,10 @@ func _on_ads_reward_granted(kind: String, payload: Dictionary) -> void:
 	ui.reload_save_data()
 	_build_cards.call_deferred()
 	_refresh_coins_label()
+	# Same Celestia congratulations when the last ship is unlocked
+	# by watching ads instead of paying coins.
+	if bool(payload.get("unlocked", false)) and str(payload.get("item_id", "")) == "celestia":
+		_celebrate_celestia.call_deferred()
 
 
 func _on_ads_reward_failed(kind: String, reason: String) -> void:

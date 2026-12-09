@@ -150,6 +150,27 @@ func get_ship_cost(ship_id: String) -> int:
 	return int(def.get("cost", 0))
 
 
+## Minimum player level required to buy/unlock a ship (0 = no gate).
+## Celestia carries min_level 50 in ships.json (Ben's call, 2026-12-09):
+## the last ship stays a real goal until the player reaches campaign
+## level 50-60 — "level" here is the campaign level (best_campaign_stage,
+## the same level the level-select screen shows), NOT the XP level. Even
+## with the 20,000 coins in hand, a player below level 50 cannot buy it.
+func get_ship_min_level(ship_id: String) -> int:
+	var def := get_ship_def(ship_id)
+	if def.is_empty():
+		return 0
+	return int(def.get("min_level", 0))
+
+
+## The player's campaign level: the highest campaign stage ever
+## reached (stats.best_campaign_stage). This is the level the
+## ship level-gates (Celestia) and the level-100 reward measure.
+func get_campaign_level() -> int:
+	var data := SaveManager.load_data()
+	return int((data.get("stats", {}) as Dictionary).get("best_campaign_stage", 0))
+
+
 func is_ship_unlocked(ship_id: String) -> bool:
 	var data := SaveManager.load_data()
 	var unlocked: Array = (data.get("player", {}) as Dictionary).get("unlocked_ships", [])
@@ -157,7 +178,11 @@ func is_ship_unlocked(ship_id: String) -> bool:
 
 
 ## Buy a locked ship. Validates (unknown id, already owned, coin
-## balance) against the save file before writing anything.
+## balance, level gate) against the save file before writing anything.
+## The coin check runs first: a player who cannot afford the ship hears
+## "not enough coins" (the existing smoke test expects that for
+## Celestia at low coins); the level gate fires only once they can
+## afford it — that is the real blocker for Celestia below level 50.
 func purchase_ship(ship_id: String) -> Dictionary:
 	var def := get_ship_def(ship_id)
 	if def.is_empty():
@@ -171,6 +196,9 @@ func purchase_ship(ship_id: String) -> Dictionary:
 	var coins := int(player.get("coins", 0))
 	if coins < cost:
 		return {"ok": false, "error": "not_enough_coins", "coins": coins}
+	var min_level := get_ship_min_level(ship_id)
+	if min_level > 0 and get_campaign_level() < min_level:
+		return {"ok": false, "error": "level_locked", "coins": int(player.get("coins", 0))}
 	unlocked.append(ship_id)
 	player["unlocked_ships"] = unlocked
 	player["coins"] = coins - cost
@@ -195,8 +223,8 @@ func select_ship(ship_id: String) -> bool:
 
 ## Unlock a ship for FREE via rewarded ads (AdsManager, 2026-12-09):
 ## the player watched ads_needed ads instead of paying coins. Same
-## validation as purchase_ship (unknown id, already owned) minus the
-## coin check — no coins are ever spent here. Returns the same
+## validation as purchase_ship (unknown id, already owned, level gate)
+## minus the coin check — no coins are ever spent here. Returns the same
 ## {"ok", "error", "coins"} shape as purchase_ship.
 func unlock_ship_free(ship_id: String) -> Dictionary:
 	var def := get_ship_def(ship_id)
@@ -207,6 +235,9 @@ func unlock_ship_free(ship_id: String) -> Dictionary:
 	var unlocked: Array = player.get("unlocked_ships", [])
 	if ship_id in unlocked:
 		return {"ok": false, "error": "already_owned", "coins": int(player.get("coins", 0))}
+	var min_level := get_ship_min_level(ship_id)
+	if min_level > 0 and get_campaign_level() < min_level:
+		return {"ok": false, "error": "level_locked", "coins": int(player.get("coins", 0))}
 	unlocked.append(ship_id)
 	player["unlocked_ships"] = unlocked
 	data["player"] = player

@@ -32,8 +32,8 @@ const STARTING_LIVES := 5
 # XP 25 * wave. Boss defeat awards an extra flat bonus on top (the boss
 # kill itself already awards its score_value).
 const WAVE_CLEAR_SCORE_PER_WAVE := 100
-const WAVE_CLEAR_COINS_BASE := 10
-const WAVE_CLEAR_COINS_PER_WAVE := 5
+const WAVE_CLEAR_COINS_BASE := 20
+const WAVE_CLEAR_COINS_PER_WAVE := 10
 const WAVE_CLEAR_XP_PER_WAVE := 25
 const BOSS_DEFEAT_SCORE := 500
 const BOSS_DEFEAT_COINS := 50

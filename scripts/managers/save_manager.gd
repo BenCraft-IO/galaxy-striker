@@ -185,7 +185,7 @@ func _normalize_numbers(data: Dictionary) -> void:
 ## older phase lacks, from the current defaults — an old save must never
 ## be rejected (and its progress lost) just because a new field exists.
 ## Also sanitises the free-form collections: weapon_levels must be a
-## Dictionary of whole-number 0..5 levels, unlocked_ships an Array of
+## Dictionary of whole-number 0..10 levels, unlocked_ships an Array of
 ## Strings, achievements a Dictionary of bools; a bad collection is
 ## replaced with its default instead of failing the whole file.
 func _migrate_missing_keys(data: Dictionary) -> void:
@@ -204,7 +204,10 @@ func _migrate_missing_keys(data: Dictionary) -> void:
 
 func _sanitize_collections(data: Dictionary) -> void:
 	var player: Dictionary = data.get("player", {})
-	# weapon_levels: {upgrade_id: level 0..5}.
+	# weapon_levels: {upgrade_id: level 0..10} (hangar tracks went
+	# from 5 to 10 levels, 2026-12-09 — the old 0..5 clamp silently
+	# cut a level-10 track back to 5 on load, so a maxed track
+	# looked buyable again).
 	var levels = player.get("weapon_levels", {})
 	if not (levels is Dictionary):
 		levels = {}
@@ -212,7 +215,7 @@ func _sanitize_collections(data: Dictionary) -> void:
 	for key in (levels as Dictionary):
 		var value = (levels as Dictionary)[key]
 		if _is_whole_number(value):
-			clean_levels[str(key)] = clampi(int(value), 0, 5)
+			clean_levels[str(key)] = clampi(int(value), 0, 10)
 	player["weapon_levels"] = clean_levels
 	# unlocked_ships: Array of Strings; aurora (the starter) must
 	# always be there. Legacy ids from the old 4-ship roster are

@@ -195,6 +195,22 @@ func is_quit_confirm_visible() -> bool:
 	return _quit_confirm != null and _quit_confirm.visible
 
 
+## Smoke-test accessor (level-100 celebration, 2026-12-09): is the
+## generic confirm dialog (reset warnings, Celestia / level-100
+## congratulations) currently shown?
+func is_confirm_visible() -> bool:
+	return _confirm_dialog != null and _confirm_dialog.visible
+
+
+## Hide the generic confirm dialog without running its action
+## (same as tapping CANCEL). Smoke-test cleanup after the
+## level-100 celebration check.
+func hide_confirm() -> void:
+	if _confirm_dialog != null:
+		_confirm_dialog.visible = false
+	_confirm_action = Callable()
+
+
 ## Write the in-memory save back to disk. Returns false on failure.
 func persist_save() -> bool:
 	return SaveManager.save_data(_save_data)
