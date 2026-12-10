@@ -84,6 +84,76 @@
    "unlock_text": "20000 coins",
    "unlocked": false,
    "min_level": 50
+  },
+  {
+   "bonus_shield_charges": 0,
+   "cost": 25000,
+   "description": "Twin-pronged strike craft. Blistering speed, balanced guns.",
+   "fire_rate": 4,
+   "firepower": 5,
+   "hull": 4,
+   "id": "nova",
+   "name": "nova",
+   "special": "Nova Burst",
+   "speed": 5,
+   "unlock_text": "25000 coins",
+   "unlocked": false
+  },
+  {
+   "bonus_shield_charges": 0,
+   "cost": 30000,
+   "description": "Needle-nosed interceptor. The fastest guns in the fleet.",
+   "fire_rate": 5,
+   "firepower": 5,
+   "hull": 4,
+   "id": "vega",
+   "name": "vega",
+   "special": "Star Lance",
+   "speed": 5,
+   "unlock_text": "30000 coins",
+   "unlocked": false
+  },
+  {
+   "bonus_shield_charges": 0,
+   "cost": 35000,
+   "description": "Red dart interceptor. Heavy hits, steady handling.",
+   "fire_rate": 4,
+   "firepower": 5,
+   "hull": 5,
+   "id": "lyra",
+   "name": "lyra",
+   "special": "Crimson Dart",
+   "speed": 4,
+   "unlock_text": "35000 coins",
+   "unlocked": false
+  },
+  {
+   "bonus_shield_charges": 1,
+   "cost": 40000,
+   "description": "Armoured gunship. Starts every run with an extra shield charge.",
+   "fire_rate": 5,
+   "firepower": 5,
+   "hull": 5,
+   "id": "astra",
+   "name": "astra",
+   "special": "Aegis Frame",
+   "speed": 3,
+   "unlock_text": "40000 coins",
+   "unlocked": false
+  },
+  {
+   "bonus_shield_charges": 1,
+   "cost": 50000,
+   "description": "The golden flagship. The best of everything.",
+   "fire_rate": 5,
+   "firepower": 5,
+   "hull": 5,
+   "id": "solis",
+   "name": "solis",
+   "special": "Solar Crown",
+   "speed": 5,
+   "unlock_text": "50000 coins",
+   "unlocked": false
   }
  ]
 }

@@ -2798,16 +2798,16 @@ func _run_smoke_test(delta: float) -> void:
 						print("[SmokeTest] FAIL ship select persist")
 				else:
 					print("[SmokeTest] FAIL ship select rejected")
-				# All 6 ship textures load and are real sprites.
+				# All 11 ship textures load and are real sprites.
 				var tex_ok := true
 				var tex_bad := ""
-				for ship_id in ["aurora", "vulcan", "nyx", "orion", "zenith", "celestia"]:
+				for ship_id in ["aurora", "vulcan", "nyx", "orion", "zenith", "celestia", "nova", "vega", "lyra", "astra", "solis"]:
 					var tex := UIStyle.ship_texture(ship_id)
 					if tex == null or tex.get_width() < 10 or tex.get_height() < 10:
 						tex_ok = false
 						tex_bad = ship_id
 				if tex_ok:
-					print("[SmokeTest] PASS all 6 ship textures load")
+					print("[SmokeTest] PASS all 11 ship textures load")
 				else:
 					print("[SmokeTest] FAIL ship texture missing/small: %s" % tex_bad)
 				# Fire-rate lever: vulcan (stat 5) fires faster than
@@ -2820,17 +2820,19 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] PASS ship fire_rate lever (vulcan %.3fs, aurora %.3fs)" % [vulcan_interval, aurora_interval])
 				else:
 					print("[SmokeTest] FAIL ship fire_rate lever (vulcan %.3f expected 0.129, aurora %.3f expected 0.150)" % [vulcan_interval, aurora_interval])
-				# Zenith Ghost Field: +1 shield charge in its def,
-				# 0 on every other ship.
+				# Shield-charge ships: zenith, astra, solis each carry
+				# +1 in their def; every other ship carries 0.
 				var zenith_bonus := int(ProgressionManager.get_ship_def("zenith").get("bonus_shield_charges", -1))
+				var astra_bonus := int(ProgressionManager.get_ship_def("astra").get("bonus_shield_charges", -1))
+				var solis_bonus := int(ProgressionManager.get_ship_def("solis").get("bonus_shield_charges", -1))
 				var others_bonus_ok := true
-				for ship_id in ["aurora", "vulcan", "nyx", "orion", "celestia"]:
+				for ship_id in ["aurora", "vulcan", "nyx", "orion", "celestia", "nova", "vega", "lyra"]:
 					if int(ProgressionManager.get_ship_def(ship_id).get("bonus_shield_charges", -1)) != 0:
 						others_bonus_ok = false
-				if zenith_bonus == 1 and others_bonus_ok:
-					print("[SmokeTest] PASS zenith Ghost Field (+1 shield charge, 0 on the other ships)")
+				if zenith_bonus == 1 and astra_bonus == 1 and solis_bonus == 1 and others_bonus_ok:
+					print("[SmokeTest] PASS shield-charge ships (zenith/astra/solis +1, 0 on the other 8 ships)")
 				else:
-					print("[SmokeTest] FAIL zenith shield bonus (zenith %d, others ok %s)" % [zenith_bonus, others_bonus_ok])
+					print("[SmokeTest] FAIL shield bonus (zenith %d, astra %d, solis %d, others ok %s)" % [zenith_bonus, astra_bonus, solis_bonus, others_bonus_ok])
 				# Simulated restart: select vulcan, reload the save
 				# fresh from disk, the selection must survive.
 				ProgressionManager.select_ship("vulcan")

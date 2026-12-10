@@ -3167,3 +3167,12 @@ Ben's call picks. Implemented in source; smoke run in progress at write time (re
 
 ### In-game power-up pickups smaller (2026-12-09, Ben's call — separate from the database icons)
 - Non-HEAL pickups rendered at native scale (~44–57 px), the same size as or bigger than the drones (~29–51 px). powerup.gd now has DEFAULT_SCALE 0.8 (was a hardcoded 1.0): magnet 57 → ~46 px, star 53 → ~42 px, coin 44 → ~35 px. HEAL stays 0.5. Behaviour unchanged — visual scale only. Smoke step 136 asserts a coin pickup's _base_scale is 0.8 and a HEAL's is 0.5.
+
+### 5 new player ships added (2026-12-10, Ben's approval — "okh add")
+- Appended to data/ships.json after celestia; fleet is now 11 ships. Display names stay lowercase, no dashes, per Ben's instruction. No level gate on any of the five; coin costs only. Sprites already in the tree at assets/ships/<id>/<id>.png (nova, vega, lyra, astra, solis); PNG binaries are uploaded separately, never via push-files.
+- nova — 25,000 coins — Nova Burst — twin-pronged strike craft, speed 5, firepower 5, hull 4, fire rate 4.
+- vega — 30,000 coins — Star Lance — needle-nosed interceptor, speed 5, firepower 5, hull 4, fire rate 5.
+- lyra — 35,000 coins — Crimson Dart — red dart interceptor, speed 4, firepower 5, hull 5, fire rate 4.
+- astra — 40,000 coins — Aegis Frame — armoured gunship, +1 shield charge at run start, speed 3, firepower 5, hull 5, fire rate 5.
+- solis — 50,000 coins — Solar Crown — golden flagship, +1 shield charge at run start, speed 5, firepower 5, hull 5, fire rate 5.
+- Existing 6 ships untouched and in order. Smoke run to follow; any 6-ship-count assertions updated to 11.
