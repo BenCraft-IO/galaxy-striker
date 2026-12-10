@@ -5478,28 +5478,29 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 155
 		155:
 			if _smoke_timer >= 127.4:
-				# Ads OFF by default: no rewarded, no interstitial,
-				# and the game-over screen shows no WATCH AD buttons.
-				var ads_off_ok := not AdsManager.is_ads_enabled() and not AdsManager.can_show_rewarded() and not AdsManager.can_show_interstitial() and not AdsManager.try_show_interstitial()
+				# Ads permanently ON (Ben 2026-12-10), but no adapter
+				# bound yet: no rewarded, no interstitial, and the
+				# game-over screen shows no WATCH AD buttons.
+				var ads_on_ok := AdsManager.is_ads_enabled() and not AdsManager.can_show_rewarded() and not AdsManager.can_show_interstitial() and not AdsManager.try_show_interstitial()
 				ui_manager.show_game_over(100, 200, 50, 3, 5)
 				var go := ui_manager.get_screen("game_over") as GameOverScreen
 				var no_buttons := _smoke_find_button(go, "WATCH AD") == null
-				if ads_off_ok and no_buttons:
-					print("[SmokeTest] PASS ads OFF by default: no rewarded/interstitial, game-over screen shows no WATCH AD buttons")
+				if ads_on_ok and no_buttons:
+					print("[SmokeTest] PASS ads permanently ON (no adapter yet): no rewarded/interstitial, game-over screen shows no WATCH AD buttons")
 				else:
-					print("[SmokeTest] FAIL ads OFF default (enabled %s, rewarded %s, interstitial %s, buttons hidden %s)" % [str(AdsManager.is_ads_enabled()), str(AdsManager.can_show_rewarded()), str(AdsManager.can_show_interstitial()), str(no_buttons)])
-				# Malformed remote config must not enable ads or
+					print("[SmokeTest] FAIL ads permanent ON (enabled %s, rewarded %s, interstitial %s, buttons hidden %s)" % [str(AdsManager.is_ads_enabled()), str(AdsManager.can_show_rewarded()), str(AdsManager.can_show_interstitial()), str(no_buttons)])
+				# Malformed remote config must not turn ads off or
 				# crash: bad types/values fall back to safe defaults.
 				AdsManager.apply_remote_config_dict({"ads_enabled": "yes", "interstitial_daily_cap": -5, "ad_coins_value": 50, "promos": [{"title": "", "link": "http://bad"}]}, false)
-				if not AdsManager.is_ads_enabled() and AdsManager.get_interstitial_daily_cap() == 0 and AdsManager.get_ad_coins_value() == 100 and AdsManager.get_promos().is_empty():
-					print("[SmokeTest] PASS ads remote config validation: bad types/values rejected, safe defaults kept")
+				if AdsManager.is_ads_enabled() and AdsManager.get_interstitial_daily_cap() == 0 and AdsManager.get_ad_coins_value() == 100 and AdsManager.get_promos().is_empty():
+					print("[SmokeTest] PASS ads remote config validation: bad types/values rejected, ads stay ON, safe defaults kept")
 				else:
 					print("[SmokeTest] FAIL ads config validation (enabled %s, cap %d, value %d, promos %d)" % [str(AdsManager.is_ads_enabled()), AdsManager.get_interstitial_daily_cap(), AdsManager.get_ad_coins_value(), AdsManager.get_promos().size()])
 				_smoke_step = 156
 		156:
 			if _smoke_timer >= 127.8:
-				# Test mode: remote switch ON, fake adapter, online.
-				AdsManager.apply_remote_config_dict({"ads_enabled": true, "interstitial_daily_cap": 3, "rewarded_coins": 100, "ad_coins_value": 1000, "affiliate_enabled": true, "promos": [{"title": "TEST PROMO", "image": "", "link": "https://example.com/test"}]}, false)
+				# Test mode: ads already permanently ON, fake adapter, online.
+				AdsManager.apply_remote_config_dict({"interstitial_daily_cap": 3, "rewarded_coins": 100, "ad_coins_value": 1000, "affiliate_enabled": true, "promos": [{"title": "TEST PROMO", "image": "", "link": "https://example.com/test"}]}, false)
 				AdsManager.enable_test_mode()
 				var go2 := ui_manager.get_screen("game_over") as GameOverScreen
 				go2.refresh_ad_buttons()

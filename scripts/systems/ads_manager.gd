@@ -7,13 +7,12 @@ extends Node
 ## new adapter implementing the same four signals + show/load
 ## methods — that is the mediation-ready design (see PROGRESS.md).
 ##
-## FINAL DESIGN (Ben, voice call 2026-12-09 — "final build"):
-## - DEVELOPER-ONLY remote switch. No player-facing ads toggle exists
-##   anywhere: Ben flips ads_enabled in remote_config.json (repo root,
-##   pushed to GitHub) and the game fetches it at startup when online.
-##   No app update needed. When OFF: no ads anywhere, no ad rewards,
-##   everything costs coins, no redirects, no penalty, progress intact.
-##   Offline: the last-known cached value is used (default OFF).
+## FINAL DESIGN (Ben, voice call 2026-12-09 — "final build";
+## ads made PERMANENT by Ben 2026-12-10):
+## - Ads are permanently ON. The old developer-only remote switch
+##   (ads_enabled in remote_config.json) was removed and hidden
+##   under '#' in is_ads_enabled() and _apply_dict() — there is no
+##   on/off switch anymore, and no player-facing ads toggle exists.
 ## - NO forced ads, NO redirects. Rewarded ads show ONLY when the
 ##   player taps a "WATCH AD" button. Interstitials show ONLY at a
 ##   natural break (game over) and are capped per day (remote config).
@@ -46,7 +45,8 @@ extends Node
 ## REMOTE CONFIG — file: res://remote_config.json (repo root; the
 ## live copy is the same file in the GitHub repo). Ben edits it in
 ## GitHub; the game fetches it from REMOTE_CONFIG_URL at startup.
-##   ads_enabled (bool, default false) — the master switch.
+##   ads_enabled — REMOVED (was the master switch; ads are now
+##     permanently ON, see is_ads_enabled()).
 ##   interstitial_daily_cap (int, default 3, clamped 0..10) — max
 ##     automatic interstitials per player per day.
 ##   rewarded_coins (int, default 100) — coins per rewarded ad.
@@ -120,7 +120,7 @@ func _ready() -> void:
 
 func _default_config() -> Dictionary:
 	return {
-		"ads_enabled": false,
+		"ads_enabled": true,
 		"interstitial_daily_cap": DEFAULT_INTERSTITIAL_DAILY_CAP,
 		"rewarded_coins": DEFAULT_REWARDED_COINS,
 		"ad_coins_value": DEFAULT_AD_COINS_VALUE,
@@ -180,8 +180,9 @@ func apply_remote_config_dict(data: Dictionary, persist_cache: bool = false) -> 
 func _apply_dict(data: Dictionary) -> void:
 	if data.is_empty():
 		return
-	if data.has("ads_enabled") and data["ads_enabled"] is bool:
-		_remote["ads_enabled"] = bool(data["ads_enabled"])
+	# Ads are permanently ON — the remote ads_enabled switch is ignored.
+	# if data.has("ads_enabled") and data["ads_enabled"] is bool:
+	# 	_remote["ads_enabled"] = bool(data["ads_enabled"])
 	if data.has("interstitial_daily_cap"):
 		_remote["interstitial_daily_cap"] = clampi(int(data["interstitial_daily_cap"]), 0, MAX_DAILY_CAP)
 	if data.has("rewarded_coins"):
@@ -223,7 +224,10 @@ func get_remote_config() -> Dictionary:
 
 
 func is_ads_enabled() -> bool:
-	return bool(_remote.get("ads_enabled", false))
+	# Ads are permanently ON (Ben, 2026-12-10). The remote on/off
+	# switch is hidden under '#' — do not re-enable it without Ben.
+	# return bool(_remote.get("ads_enabled", false))
+	return true
 
 
 func get_interstitial_daily_cap() -> int:
