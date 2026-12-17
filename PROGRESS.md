@@ -3176,3 +3176,24 @@ Ben's call picks. Implemented in source; smoke run in progress at write time (re
 - astra — 40,000 coins — Aegis Frame — armoured gunship, +1 shield charge at run start, speed 3, firepower 5, hull 5, fire rate 5.
 - solis — 50,000 coins — Solar Crown — golden flagship, +1 shield charge at run start, speed 5, firepower 5, hull 5, fire rate 5.
 - Existing 6 ships untouched and in order. Smoke run to follow; any 6-ship-count assertions updated to 11.
+
+### Five new ships: own pictures + UPPERCASE names; level select past 30 (2026-12-17, Ben's instruction)
+- Bug: NOVA/VEGA/LYRA/ASTRA/SOLIS all showed the same picture in game. Their sprite files existed and were distinct, but player.gd SHIP_SPRITES and ui_style.gd SHIP_TEXTURES only listed the original six ships, so the five fell back to one shared picture. Both maps now list all 11 ships, each pointing at its own assets/ships/<id>/<id>.png. No art redesigned/replaced/re-animated. Generated the missing .png.import files for the five sprites (headless import) so they load.
+- Per-ship target widths area-matched (~5400 px^2): nova 70, vega 56 (tall/narrow), lyra 79, astra 76, solis 86 (wide/short); flame heights estimated from baked-in flame extent.
+- Display names corrected to UPPERCASE in data/ships.json: NOVA, VEGA, LYRA, ASTRA, SOLIS (supersedes the earlier lowercase instruction; ids unchanged).
+- Level select: cap raised 30 → 100 (CAMPAIGN_LEVELS) — Ben had cleared ~56 and levels 31+ were missing; grid scrolls via MenuScreen's ScrollContainer. Completed levels show green ✓ (✓ BOSS on boss waves), next unlocked level amber NEXT (magenta BOSS if a boss wave), locked preview unchanged (2-5 early, then next one, nothing past 100).
+- Smoke checks extended: every ship has its own distinct entry in both texture maps + uppercase names; level select with best=56 builds LVL 56 ✓ / 57 NEXT / 58 LOCKED.
+
+### Early-game difficulty rebalance (2026-12-17, Ben's instruction)
+- Problem: first boss (Classic, wave 4) had 2222 HP vs a new player's ~6.7 raw DPS (AURORA, 1 dmg, 0.15 s, 1 gun) — 333 s of perfect hits, effectively impossible for beginners. Ben: beginning EASY, gradually harder; bosses ~2-3 min only at expected power for that stage.
+- TTK math (55% hit rate assumed; DPS = dmg / interval x guns x 0.55):
+  - Classic wave 4: 300 HP; new player dmg 1, 0.15 s, ~1.5 guns = 5.5 eff. DPS -> ~55 s (82 s with 1 gun, 41 s with 2).
+  - Overlord wave 7: 1400 HP; dmg 2, 0.14 s, 2 guns = 15.7 DPS -> ~89 s.
+  - Destroyer wave 10: 3200 HP; dmg 3, 0.13 s, ~2.5 guns = 31.7 DPS -> ~101 s.
+  - Void Lord wave 13: 7500 HP; dmg 5, 0.12 s, 3 guns = 68.8 DPS -> ~109 s.
+  - Ravager wave 16: 13000 HP; dmg 7, 0.11 s, 3 guns = 105 DPS -> ~124 s.
+  - Eclipse wave 19: 24000 HP; dmg 9, 0.10 s, 4 guns = 198 DPS -> ~121 s.
+  - Omega wave 22: 38000 HP; dmg 11, 0.095 s, 4 guns = 255 DPS -> ~149 s.
+  - Repeat cycles: hp_per_cycle 55000-68000 (rising per boss). Cycle-1 HP 55.3k-106k vs near-maxed eff. DPS ~635 (dmg 13, 0.045 s, 4 guns) -> ~87-167 s; cycle 2 ~173-274 s, still ramping hard.
+- Early regular enemies checked, no change: drone 1 HP (2 at wave 4 after wave scaling), weaver/raider/viper/gunner 2, bomber/marauder 3 — a few 1-dmg hits, fine for beginners.
+- Enemy Database derives HP/TTK from live config (no hardcoded values); smoke now pins Classic TTK 40-80 s at new-player DPS and strictly increasing first-cycle boss HP. Level-select rebuild-on-show added (content was built once in _ready, so newly cleared levels never appeared same-session).

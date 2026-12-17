@@ -2454,7 +2454,7 @@ func _run_smoke_test(delta: float) -> void:
 			if _smoke_timer >= 25.5:
 				if _boss != null and is_instance_valid(_boss):
 					# Lethal by live max_hp — a fixed 999 no longer
-					# kills a 2222-HP Classic after the TTK rebalance.
+					# kills Classic regardless of its tuned HP.
 					_boss.take_hit(_boss.max_hp + 999, _boss.global_position)
 				# Enemy Fleet: the boss wave only clears once the
 				# field is empty — the boss's escort drones count
@@ -2798,18 +2798,51 @@ func _run_smoke_test(delta: float) -> void:
 						print("[SmokeTest] FAIL ship select persist")
 				else:
 					print("[SmokeTest] FAIL ship select rejected")
-				# All 11 ship textures load and are real sprites.
+				# All 11 ship textures load, each ship has its OWN
+				# entry in both texture maps (no shared fallback
+				# picture, 2026-12-17), all 11 paths distinct, and
+				# display names are UPPERCASE.
 				var tex_ok := true
 				var tex_bad := ""
+				var seen_paths := {}
 				for ship_id in ["aurora", "vulcan", "nyx", "orion", "zenith", "celestia", "nova", "vega", "lyra", "astra", "solis"]:
 					var tex := UIStyle.ship_texture(ship_id)
 					if tex == null or tex.get_width() < 10 or tex.get_height() < 10:
 						tex_ok = false
 						tex_bad = ship_id
+					var ui_path := str(UIStyle.SHIP_TEXTURES.get(ship_id, ""))
+					var player_path := str(PlayerShip.SHIP_SPRITES.get(ship_id, ""))
+					if ui_path == "" or player_path == "" or ui_path != player_path or seen_paths.has(ui_path):
+						tex_ok = false
+						tex_bad = ship_id + " (map entry missing/shared)"
+					seen_paths[ui_path] = true
+					var disp_name := str(ProgressionManager.get_ship_def(ship_id).get("name", ""))
+					if disp_name == "" or disp_name != disp_name.to_upper():
+						tex_ok = false
+						tex_bad = ship_id + " (name not uppercase)"
 				if tex_ok:
-					print("[SmokeTest] PASS all 11 ship textures load")
+					print("[SmokeTest] PASS all 11 ship textures load, own distinct picture each, names uppercase")
 				else:
-					print("[SmokeTest] FAIL ship texture missing/small: %s" % tex_bad)
+					print("[SmokeTest] FAIL ship texture/name: %s" % tex_bad)
+				# Early-game difficulty (2026-12-17, Ben): first
+				# boss must be killable by a brand-new player —
+				# Classic HP / realistic new-player DPS (1 dmg,
+				# 0.15 s interval, ~1.5 guns, 55% hits = 5.5 DPS)
+				# inside 40-80 s; first-cycle boss HP strictly
+				# increasing (smooth ramp).
+				var classic_hp := int(EnemyConfig.get_boss_def("classic").get("base_hp", 0))
+				var classic_ttk := float(classic_hp) / 5.5
+				var ramp_ok := true
+				var prev_hp := 0
+				for boss_id in ["classic", "overlord", "destroyer", "voidlord", "ravager", "eclipse", "omega"]:
+					var bhp := int(EnemyConfig.get_boss_def(boss_id).get("base_hp", 0))
+					if bhp <= prev_hp:
+						ramp_ok = false
+					prev_hp = bhp
+				if classic_ttk >= 40.0 and classic_ttk <= 80.0 and ramp_ok:
+					print("[SmokeTest] PASS first-boss TTK for new player (Classic %d HP, ~%.0f s at 5.5 DPS; boss HP ramp increasing)" % [classic_hp, classic_ttk])
+				else:
+					print("[SmokeTest] FAIL first-boss TTK (Classic %d HP, ~%.0f s, ramp_ok %s)" % [classic_hp, classic_ttk, ramp_ok])
 				# Fire-rate lever: vulcan (stat 5) fires faster than
 				# aurora (stat 3); no upgrade levels at baseline.
 				ProgressionManager.select_ship("vulcan")
@@ -3870,6 +3903,34 @@ func _run_smoke_test(delta: float) -> void:
 				_smoke_step = 81
 		81:
 			if _smoke_timer >= 70.4:
+				# Level cap (2026-12-17, Ben cleared ~56 but only
+				# 30 showed): with best=56 the screen must build
+				# LVL 56 completed (check), LVL 57 unlocked NEXT,
+				# LVL 58 LOCKED — no 30 cap. Restored afterwards.
+				var lvl_save := SaveManager.load_data()
+				var lvl_stats: Dictionary = lvl_save.get("stats", {})
+				var lvl_best := int(lvl_stats.get("best_campaign_stage", 0))
+				lvl_stats["best_campaign_stage"] = 56
+				lvl_save["stats"] = lvl_stats
+				SaveManager.save_data(lvl_save)
+				ui_manager.reload_save_data()
+				ui_manager.show_screen("level_select")
+				var lvl_texts: Array = []
+				var lvl_stack: Array = [ui_manager.get_screen("level_select") as Node]
+				while not lvl_stack.is_empty():
+					var lnode: Node = lvl_stack.pop_back()
+					if lnode is Button:
+						lvl_texts.append((lnode as Button).text)
+					for lchild in lnode.get_children():
+						lvl_stack.append(lchild)
+				if "LVL 56\n✓" in lvl_texts and "LVL 57\nNEXT" in lvl_texts and "LVL 58\nLOCKED" in lvl_texts:
+					print("[SmokeTest] PASS level select past 30 (best=56: LVL 56 check, 57 NEXT, 58 LOCKED)")
+				else:
+					print("[SmokeTest] FAIL level select cap (buttons %d, has56 %s, has57 %s, has58 %s)" % [lvl_texts.size(), "LVL 56\n✓" in lvl_texts, "LVL 57\nNEXT" in lvl_texts, "LVL 58\nLOCKED" in lvl_texts])
+				lvl_stats["best_campaign_stage"] = lvl_best
+				lvl_save["stats"] = lvl_stats
+				SaveManager.save_data(lvl_save)
+				ui_manager.reload_save_data()
 				var level_screen := ui_manager.get_screen("level_select") as MenuScreen
 				var layout_err := _smoke_check_screen_layout(level_screen, "level select")
 				if layout_err == "":
@@ -4851,8 +4912,8 @@ func _run_smoke_test(delta: float) -> void:
 					print("[SmokeTest] FAIL omega missing for tier award check")
 				var classic := debug_spawn_boss_by_id("classic")
 				if classic != null and is_instance_valid(classic):
-					# Deal exactly half the live max HP (2222 after
-					# the TTK rebalance) so it sits at the 50%
+					# Deal exactly half the live max HP so it
+					# sits at the 50%
 					# phase-2 threshold.
 					for i in int(classic.max_hp / 2):
 						if is_instance_valid(classic):

@@ -22,7 +22,7 @@ const FONT_BODY := 20
 const FONT_BUTTON := 24
 const FONT_SMALL := 16
 
-## Extracted player-ship sprites (assets/ships/<id>/<id>.png, 6-ship
+## Extracted player-ship sprites (assets/ships/<id>/<id>.png, 11-ship
 ## roster) per selectable ship id from data/ships.json. The old atlas-2
 ## player_small.png is kept as the fallback for unknown ids.
 const SHIP_TEXTURES := {
@@ -32,6 +32,11 @@ const SHIP_TEXTURES := {
 	"orion": "res://assets/ships/orion/orion.png",
 	"zenith": "res://assets/ships/zenith/zenith.png",
 	"celestia": "res://assets/ships/celestia/celestia.png",
+	"nova": "res://assets/ships/nova/nova.png",
+	"vega": "res://assets/ships/vega/vega.png",
+	"lyra": "res://assets/ships/lyra/lyra.png",
+	"astra": "res://assets/ships/astra/astra.png",
+	"solis": "res://assets/ships/solis/solis.png",
 }
 const SHIP_TEXTURE_FALLBACK := "res://assets/ships/player/player_small.png"
 

@@ -12,11 +12,13 @@ class_name Boss
 ## multiplier, where cycle = boss_index / 7. Enters from the top,
 ## hovers at y=260 (below the 132 px HUD top bar — the old y=150
 ## hid the boss behind the HUD, 2026-12-09 fix from Ben's
-## screenshot). The base HPs are tuned so each boss takes ~150 s
-## of sustained fire at the expected player power for its wave
-## (Ben's 2-3 minute boss fights, 2026-12-09); hp_per_cycle keeps
-## repeat cycles near that TTK at the higher power the player has
-## by then. Per-boss values live in data/enemies.json.
+## screenshot). Base HPs ramp with expected player power
+## (2026-12-17 rebalance, Ben: beginning EASY, gradually harder):
+## Classic (wave 4) is ~55 s for a brand-new player, later
+## first-cycle bosses grow toward Ben's 2-3 minute fights at
+## mid-game power; hp_per_cycle keeps repeat cycles challenging
+## for a near-maxed player. TTK math in PROGRESS.md. Per-boss
+## values live in data/enemies.json.
 ## Phases are health-threshold triggered (def phases list, thresholds
 ## as fractions of max HP) with a visual transition (tint + banner /
 ## phase label + telegraph) and an attack change — never just a

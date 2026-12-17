@@ -1,7 +1,7 @@
 {
  "bosses": [
   {
-   "base_hp": 2222,
+   "base_hp": 300,
    "burst_count": 16,
    "burst_interval": 2.6,
    "burst_interval_p2": 1.8,
@@ -35,10 +35,10 @@
    "strategy": "Keep moving sideways through the gaps in each radial burst, and hit it between volleys. There is no scripted weakness — sustained fire wins.",
    "telegraph": 0.5,
    "wave": 4,
-   "hp_per_cycle": 65518
+   "hp_per_cycle": 55000
   },
   {
-   "base_hp": 7407,
+   "base_hp": 1400,
    "burst_count": 16,
    "burst_interval": 2.2,
    "burst_interval_p2": 2.2,
@@ -76,10 +76,10 @@
    "stream_speed": 300,
    "telegraph": 0.5,
    "wave": 7,
-   "hp_per_cycle": 60333
+   "hp_per_cycle": 58000
   },
   {
-   "base_hp": 9877,
+   "base_hp": 3200,
    "burst_count": 16,
    "burst_interval": 2.4,
    "burst_interval_p2": 1.9,
@@ -115,10 +115,10 @@
    "strategy": "The spiral rotates, so the gaps move — drift with the rotation instead of fighting it.",
    "telegraph": 0.5,
    "wave": 10,
-   "hp_per_cycle": 73753
+   "hp_per_cycle": 60000
   },
   {
-   "base_hp": 20576,
+   "base_hp": 7500,
    "burst_count": 16,
    "burst_interval": 2.2,
    "burst_interval_p2": 2.2,
@@ -153,10 +153,10 @@
    "summon_interval": 6.0,
    "telegraph": 0.5,
    "wave": 13,
-   "hp_per_cycle": 63054
+   "hp_per_cycle": 62000
   },
   {
-   "base_hp": 27435,
+   "base_hp": 13000,
    "burst_count": 16,
    "burst_interval": 1.8,
    "burst_interval_p2": 1.8,
@@ -192,10 +192,10 @@
    "stream_speed": 310,
    "telegraph": 0.5,
    "wave": 16,
-   "hp_per_cycle": 74780
+   "hp_per_cycle": 64000
   },
   {
-   "base_hp": 35564,
+   "base_hp": 24000,
    "burst_count": 16,
    "burst_interval": 2.4,
    "burst_interval_p2": 1.8,
@@ -234,10 +234,10 @@
    "summon_interval": 7.0,
    "telegraph": 0.5,
    "wave": 19,
-   "hp_per_cycle": 66651
+   "hp_per_cycle": 66000
   },
   {
-   "base_hp": 54192,
+   "base_hp": 38000,
    "burst_count": 16,
    "burst_interval": 2.2,
    "burst_interval_p2": 1.8,
@@ -289,7 +289,7 @@
    "summon_interval": 6.0,
    "telegraph": 0.5,
    "wave": 22,
-   "hp_per_cycle": 59380
+   "hp_per_cycle": 68000
   }
  ],
  "enemies": [

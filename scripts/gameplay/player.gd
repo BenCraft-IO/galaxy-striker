@@ -35,7 +35,7 @@ const RAPID_FIRE_MULTIPLIER: float = 0.55
 const MAX_GUNS: int = 4
 const GUN_OFFSETS: Array = [[0.0], [-16.0, 16.0], [-30.0, 0.0, 30.0], [-34.0, -12.0, 12.0, 34.0]]
 # Ship id (data/ships.json) -> extracted sprite (ASSET_EXTRACTION_SHIPS.md:
-# all 6 clean, all point UP, baked-in flames at the bottom). Widths are
+# all 11 clean, all point UP, baked-in flames at the bottom). Widths are
 # normalised in _apply_ship_sprite so every ship reads the same size on
 # screen (collision radius 26 is unchanged). Old atlas-2 player sprites
 # in assets/ships/player/ are kept as spares, not deleted.
@@ -46,6 +46,11 @@ const SHIP_SPRITES: Dictionary = {
 	"orion": "res://assets/ships/orion/orion.png",
 	"zenith": "res://assets/ships/zenith/zenith.png",
 	"celestia": "res://assets/ships/celestia/celestia.png",
+	"nova": "res://assets/ships/nova/nova.png",
+	"vega": "res://assets/ships/vega/vega.png",
+	"lyra": "res://assets/ships/lyra/lyra.png",
+	"astra": "res://assets/ships/astra/astra.png",
+	"solis": "res://assets/ships/solis/solis.png",
 }
 const SHIP_TARGET_WIDTH: float = 72.0
 ## Aurora is wider than tall (279x178): at 72 px wide it would be only
@@ -56,6 +61,13 @@ const SHIP_TARGET_WIDTH: float = 72.0
 ## fixed 26 px collision radius.
 const SHIP_TARGET_WIDTHS: Dictionary = {
 	"aurora": 90.0,
+	# 2026-12-17: five new ships area-matched (~5400 px^2) like aurora;
+	# vega is tall/narrow, solis wide/short at the 72 px default.
+	"nova": 70.0,
+	"vega": 56.0,
+	"lyra": 79.0,
+	"astra": 76.0,
+	"solis": 86.0,
 }
 ## Baked-in engine-flame height in source px per ship (extraction
 ## report, hull-vs-flame split): aurora 23, vulcan 32, nyx 28, orion
@@ -68,6 +80,12 @@ const SHIP_FLAME_HEIGHT_PX: Dictionary = {
 	"orion": 31.0,
 	"zenith": 41.0,
 	"celestia": 44.0,
+	# 2026-12-17: estimated from baked-in flame extent in source art.
+	"nova": 174.0,
+	"vega": 282.0,
+	"lyra": 180.0,
+	"astra": 149.0,
+	"solis": 183.0,
 }
 const FLAME_BASE_SCALE: Vector2 = Vector2(0.55, 0.55)
 
